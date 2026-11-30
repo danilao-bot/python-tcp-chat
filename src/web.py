@@ -31,7 +31,7 @@ HTML_PAGE = """<!DOCTYPE html>
   <title>TCP Multi-User Chat</title>
   <style>
     * { box-sizing: border-box; font-family: Segoe UI, system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: #dadbd3; color: #111b21; height: 100vh; display: flex; flex-direction: column; }
+    body { margin: 0; background: #dadbd3; color: #111b21; height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
     .topbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; background: #008069; color: #fff; }
     .topbar label { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
     .topbar input { padding: 5px 8px; border: none; border-radius: 6px; font-size: 13px; background: #fff; color: #111b21; }
@@ -95,6 +95,21 @@ HTML_PAGE = """<!DOCTYPE html>
     .call-actions .accept { background: #00a884; }
     .call-actions .reject { background: #ef4444; }
     .call-actions .end { background: #ef4444; }
+    .menu-btn { display: none; padding: 5px 10px; border: 1px solid #d1d7db; background: #fff; color: #111b21; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    @media (max-width: 768px) {
+      .topbar { padding: 8px 10px; gap: 6px; }
+      .topbar label { font-size: 11px; }
+      .topbar input { width: 88px; font-size: 12px; padding: 4px 6px; }
+      .status { width: 100%; margin-left: 0; text-align: center; font-size: 11px; }
+      .app { grid-template-columns: 1fr; position: relative; }
+      .sidebar { position: absolute; inset: 0; z-index: 20; display: none; }
+      .sidebar.open { display: flex; }
+      .menu-btn { display: inline-block; }
+      .messages { padding: 12px; }
+      .bubble-row { max-width: 86%; }
+      .composer { padding: 8px 10px; gap: 6px; }
+      .voice-bubble audio { max-width: 175px; }
+    }
   </style>
 </head>
 <body>
@@ -130,6 +145,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     <div class="chat-pane">
       <div class="chat-header">
+        <button class="menu-btn" onclick="toggleSidebar()">Chats</button>
         <div id="headerAvatar" class="avatar group">#</div>
         <div>
           <div id="headerTitle" class="chat-name">#general</div>
@@ -327,9 +343,14 @@ HTML_PAGE = """<!DOCTYPE html>
       pushThreadItem(activeThread, { kind: "sys", text, isErr });
     }
 
+    function toggleSidebar() {
+      document.querySelector(".sidebar").classList.toggle("open");
+    }
+
     function selectThread(key) {
       activeThread = key;
       unread[key] = 0;
+      document.querySelector(".sidebar").classList.remove("open");
       renderHeader();
       renderSidebar();
       renderMessages();
