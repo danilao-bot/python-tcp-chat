@@ -90,11 +90,15 @@ HTML_PAGE = """<!DOCTYPE html>
     .call-card { background: #111b21; color: #fff; border-radius: 16px; padding: 32px 40px; text-align: center; min-width: 280px; }
     .call-card .call-name { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
     .call-card .call-status { font-size: 14px; color: #8696a0; margin-bottom: 24px; }
-    .call-actions { display: flex; gap: 20px; justify-content: center; }
-    .call-actions button { width: 56px; height: 56px; border: none; border-radius: 50%; font-size: 22px; cursor: pointer; }
+    .call-actions { display: flex; gap: 16px; justify-content: center; align-items: center; }
+    .call-actions button { min-width: 56px; height: 56px; padding: 0 16px; border: none; border-radius: 999px; font-size: 16px; font-weight: 700; color: #fff; cursor: pointer; }
     .call-actions .accept { background: #00a884; }
     .call-actions .reject { background: #ef4444; }
-    .call-actions .end { background: #ef4444; }
+    .call-actions .mute { background: #374151; }
+    .call-actions .mute.muted { background: #f59e0b; color: #111b21; }
+    .rec-bar { display: none; flex: 1; align-items: center; gap: 10px; background: #fee2e2; color: #991b1b; padding: 8px 14px; border-radius: 20px; font-size: 13px; font-weight: 600; }
+    .rec-bar.active { display: flex; }
+    .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #dc2626; animation: pulse 1s infinite; }
     .menu-btn { display: none; padding: 5px 10px; border: 1px solid #d1d7db; background: #fff; color: #111b21; border-radius: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
     @media (max-width: 768px) {
       .topbar { padding: 8px 10px; gap: 6px; }
@@ -157,21 +161,30 @@ HTML_PAGE = """<!DOCTYPE html>
       <div id="chatLog" class="messages"></div>
 
       <div class="composer">
-        <button id="micBtn" class="mic-btn" title="Hold to record voice note" onmousedown="startRecording()" onmouseup="stopRecording()" ontouchstart="startRecording()" ontouchend="stopRecording()">&#127908;</button>
+        <button id="micBtn" class="mic-btn" title="Tap to record voice note" onclick="toggleRecording()">&#127908;</button>
+        <div id="recBar" class="rec-bar">
+          <span class="rec-dot"></span>
+          <span id="recTimer">Recording 0:00</span>
+          <button class="btn secondary small" style="margin-left:auto" onclick="cancelRecording()">Cancel</button>
+          <button class="btn small" onclick="stopAndSendRecording()">Send</button>
+        </div>
         <input id="msgInput" placeholder="Type a message..." onkeydown="if(event.key==='Enter') sendMsg()" />
-        <button class="send-btn" onclick="sendMsg()">Send</button>
+        <button id="sendBtn" class="send-btn" onclick="sendMsg()">Send</button>
       </div>
     </div>
   </div>
 
-  <!-- Incoming call modal -->
+  <audio id="remoteAudio" autoplay playsinline></audio>
+
+  <!-- Voice call modal -->
   <div id="callModal" class="call-modal" style="display:none">
     <div class="call-card">
       <div id="callName" class="call-name">Unknown</div>
       <div id="callStatus" class="call-status">Incoming voice call...</div>
       <div class="call-actions">
-        <button class="accept" id="acceptBtn" onclick="acceptCall()" title="Accept">&#128222;</button>
-        <button class="reject" id="rejectBtn" onclick="rejectCall()" title="Reject">&#128222;</button>
+        <button class="accept" id="acceptBtn" onclick="acceptCall()">Accept</button>
+        <button class="mute" id="muteBtn" style="display:none" onclick="toggleMute()">Mute</button>
+        <button class="reject" id="rejectBtn" onclick="rejectCall()">Decline</button>
       </div>
     </div>
   </div>
@@ -192,40 +205,100 @@ HTML_PAGE = """<!DOCTYPE html>
     let unread = {};
     let pollTimer = null;
 
-    // --- Voice Note Recording (MediaRecorder API, sent over TCP) ---
+    // --- Voice Note Recording (Tap to record, Tap Send/Cancel, sent over TCP) ---
     let mediaRecorder = null;
     let audioChunks = [];
+    let recMime = "audio/webm";
+    let recInterval = null;
+    let recSeconds = 0;
+    let recCancelled = false;
+
+    function pickAudioMime() {
+      const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+      for (const m of candidates) {
+        if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+      }
+      return "";
+    }
+
+    function setRecordingUi(active) {
+      document.getElementById("micBtn").classList.toggle("recording", active);
+      document.getElementById("recBar").classList.toggle("active", active);
+      document.getElementById("msgInput").style.display = active ? "none" : "";
+      document.getElementById("sendBtn").style.display = active ? "none" : "";
+    }
+
+    function toggleRecording() {
+      if (mediaRecorder && mediaRecorder.state === "recording") {
+        stopAndSendRecording();
+      } else {
+        startRecording();
+      }
+    }
 
     async function startRecording() {
-      if (!sessionId) return;
+      if (!sessionId) {
+        pushSystem("Connect to the server before recording a voice note.", true);
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        pushSystem("Microphone API unavailable. Open over HTTPS.", true);
+        return;
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         audioChunks = [];
-        mediaRecorder = new MediaRecorder(stream);
-        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
-        mediaRecorder.onstop = sendVoiceNote;
-        mediaRecorder.start();
-        document.getElementById("micBtn").classList.add("recording");
+        recCancelled = false;
+        recMime = pickAudioMime();
+        mediaRecorder = recMime ? new MediaRecorder(stream, { mimeType: recMime }) : new MediaRecorder(stream);
+        recMime = mediaRecorder.mimeType || recMime || "audio/webm";
+        mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) audioChunks.push(e.data); };
+        mediaRecorder.onstop = () => {
+          stream.getTracks().forEach(t => t.stop());
+          clearInterval(recInterval);
+          setRecordingUi(false);
+          if (!recCancelled) sendVoiceNote();
+        };
+        mediaRecorder.start(250);
+        recSeconds = 0;
+        document.getElementById("recTimer").textContent = "Recording 0:00";
+        recInterval = setInterval(() => {
+          recSeconds += 1;
+          const m = Math.floor(recSeconds / 60);
+          const s = String(recSeconds % 60).padStart(2, "0");
+          document.getElementById("recTimer").textContent = `Recording ${m}:${s}`;
+        }, 1000);
+        setRecordingUi(true);
       } catch (err) {
         pushSystem("Microphone access denied: " + err.message, true);
       }
     }
 
-    function stopRecording() {
-      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+    function stopAndSendRecording() {
+      if (mediaRecorder && mediaRecorder.state === "recording") {
         mediaRecorder.stop();
-        mediaRecorder.stream.getTracks().forEach(t => t.stop());
-        document.getElementById("micBtn").classList.remove("recording");
+      }
+    }
+
+    function cancelRecording() {
+      recCancelled = true;
+      if (mediaRecorder && mediaRecorder.state === "recording") {
+        mediaRecorder.stop();
+      } else {
+        setRecordingUi(false);
       }
     }
 
     async function sendVoiceNote() {
-      if (!audioChunks.length) return;
-      const blob = new Blob(audioChunks, { type: "audio/webm" });
+      const blob = new Blob(audioChunks, { type: recMime });
+      if (!blob.size) {
+        pushSystem("Voice note was empty. Try speaking a bit longer.", true);
+        return;
+      }
       const reader = new FileReader();
       reader.onload = async () => {
         const b64 = reader.result.split(",")[1];
-        const payload = { type: "voice_note", audio: b64, mime: "audio/webm" };
+        const payload = { type: "voice_note", audio: b64, mime: recMime };
         if (activeThread.startsWith("dm:")) {
           payload.targets = activeThread.slice(3).split(",");
         } else {
@@ -236,58 +309,112 @@ HTML_PAGE = """<!DOCTYPE html>
       reader.readAsDataURL(blob);
     }
 
-    // --- Voice Call (UDP via browser WebRTC-style using server as signalling over TCP) ---
+    // --- Voice Call (WebRTC over UDP with TCP signaling) ---
     let peerConnection = null;
+    let localCallStream = null;
     let pendingCallFrom = null;
     let activeCallTarget = null;
+    let pendingIceCandidates = [];
+    let callTimerInterval = null;
+    let callSeconds = 0;
+    let isMuted = false;
     const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
 
-    async function startCall(targetUser) {
-      if (!sessionId) return;
-      activeCallTarget = targetUser;
-      peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach(t => peerConnection.addTrack(t, stream));
-      peerConnection.onicecandidate = e => {
+    function createPeerConnection(targetUser) {
+      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      pendingIceCandidates = [];
+      pc.onicecandidate = e => {
         if (e.candidate) {
           sendFrame({ type: "call_signal", target: targetUser, signal: { candidate: e.candidate } });
         }
       };
-      peerConnection.ontrack = e => {
-        const audio = new Audio();
-        audio.srcObject = e.streams[0];
-        audio.play();
+      pc.ontrack = e => {
+        const remoteAudio = document.getElementById("remoteAudio");
+        remoteAudio.srcObject = e.streams[0];
+        remoteAudio.play().catch(() => {});
       };
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+          startCallTimer(targetUser);
+        } else if (pc.connectionState === "failed" || pc.connectionState === "disconnected") {
+          document.getElementById("callStatus").textContent = "Connection " + pc.connectionState;
+        }
+      };
+      return pc;
+    }
+
+    async function flushIceCandidates() {
+      if (!peerConnection || !peerConnection.remoteDescription) return;
+      for (const c of pendingIceCandidates) {
+        try { await peerConnection.addIceCandidate(new RTCIceCandidate(c)); } catch (_) {}
+      }
+      pendingIceCandidates = [];
+    }
+
+    function startCallTimer(name) {
+      clearInterval(callTimerInterval);
+      callSeconds = 0;
+      document.getElementById("callStatus").textContent = "Connected  00:00";
+      callTimerInterval = setInterval(() => {
+        callSeconds += 1;
+        const m = String(Math.floor(callSeconds / 60)).padStart(2, "0");
+        const s = String(callSeconds % 60).padStart(2, "0");
+        document.getElementById("callStatus").textContent = `Connected  ${m}:${s}`;
+      }, 1000);
+    }
+
+    async function startCall(targetUser) {
+      if (!sessionId) return;
+      try {
+        localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        pushSystem("Microphone access denied: " + err.message, true);
+        return;
+      }
+      activeCallTarget = targetUser;
+      isMuted = false;
+      peerConnection = createPeerConnection(targetUser);
+      localCallStream.getTracks().forEach(t => peerConnection.addTrack(t, localCallStream));
       const offer = await peerConnection.createOffer();
       await peerConnection.setLocalDescription(offer);
       sendFrame({ type: "call_request", target: targetUser, signal: offer });
-      showCallModal(targetUser, "Calling...", false);
+      showCallModal(targetUser, "Calling...", "outgoing");
     }
 
     async function acceptCall() {
-      if (!pendingCallFrom) return;
-      hideCallModal();
+      if (!pendingCallFrom || !pendingCallFrom.signal) {
+        pushSystem("Call offer missing; cannot answer.", true);
+        hideCallModal();
+        return;
+      }
       const { from, signal } = pendingCallFrom;
+      try {
+        localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (err) {
+        pushSystem("Microphone access denied: " + err.message, true);
+        rejectCall();
+        return;
+      }
       activeCallTarget = from;
-      peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      stream.getTracks().forEach(t => peerConnection.addTrack(t, stream));
-      peerConnection.onicecandidate = e => {
-        if (e.candidate) {
-          sendFrame({ type: "call_signal", target: from, signal: { candidate: e.candidate } });
-        }
-      };
-      peerConnection.ontrack = e => {
-        const audio = new Audio();
-        audio.srcObject = e.streams[0];
-        audio.play();
-      };
+      isMuted = false;
+      peerConnection = createPeerConnection(from);
+      localCallStream.getTracks().forEach(t => peerConnection.addTrack(t, localCallStream));
       await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
+      await flushIceCandidates();
       const answer = await peerConnection.createAnswer();
       await peerConnection.setLocalDescription(answer);
       sendFrame({ type: "call_answer", target: from, signal: answer });
       pendingCallFrom = null;
-      showCallModal(from, "In call", false, true);
+      showCallModal(from, "Connecting audio...", "active");
+    }
+
+    function toggleMute() {
+      if (!localCallStream) return;
+      isMuted = !isMuted;
+      localCallStream.getAudioTracks().forEach(t => { t.enabled = !isMuted; });
+      const btn = document.getElementById("muteBtn");
+      btn.textContent = isMuted ? "Unmute" : "Mute";
+      btn.classList.toggle("muted", isMuted);
     }
 
     function rejectCall() {
@@ -298,19 +425,45 @@ HTML_PAGE = """<!DOCTYPE html>
       hideCallModal();
     }
 
+    function cleanupCallMedia() {
+      clearInterval(callTimerInterval);
+      if (peerConnection) { peerConnection.close(); peerConnection = null; }
+      if (localCallStream) {
+        localCallStream.getTracks().forEach(t => t.stop());
+        localCallStream = null;
+      }
+      const remoteAudio = document.getElementById("remoteAudio");
+      if (remoteAudio) remoteAudio.srcObject = null;
+      pendingIceCandidates = [];
+      activeCallTarget = null;
+      isMuted = false;
+    }
+
     function endCall() {
       if (activeCallTarget) sendFrame({ type: "call_end", target: activeCallTarget });
-      if (peerConnection) { peerConnection.close(); peerConnection = null; }
-      activeCallTarget = null;
+      cleanupCallMedia();
       hideCallModal();
     }
 
-    function showCallModal(name, status, showAccept = true, showEnd = false) {
+    function showCallModal(name, status, mode) {
       document.getElementById("callName").textContent = name;
       document.getElementById("callStatus").textContent = status;
-      document.getElementById("acceptBtn").style.display = showAccept ? "" : "none";
-      document.getElementById("rejectBtn").innerHTML = showEnd ? "&#128997;" : "&#128222;";
-      document.getElementById("rejectBtn").onclick = showEnd ? endCall : rejectCall;
+      const acceptBtn = document.getElementById("acceptBtn");
+      const muteBtn = document.getElementById("muteBtn");
+      const rejectBtn = document.getElementById("rejectBtn");
+
+      acceptBtn.style.display = mode === "incoming" ? "" : "none";
+      muteBtn.style.display = mode === "active" ? "" : "none";
+      muteBtn.textContent = "Mute";
+      muteBtn.classList.remove("muted");
+
+      if (mode === "incoming") {
+        rejectBtn.textContent = "Decline";
+        rejectBtn.onclick = rejectCall;
+      } else {
+        rejectBtn.textContent = "End";
+        rejectBtn.onclick = endCall;
+      }
       document.getElementById("callModal").style.display = "flex";
     }
 
@@ -650,25 +803,28 @@ HTML_PAGE = """<!DOCTYPE html>
         });
       } else if (msg.type === "call_request") {
         pendingCallFrom = { from: msg.caller, signal: msg.signal };
-        showCallModal(msg.caller, "Incoming voice call...", true, false);
+        showCallModal(msg.caller, "Incoming voice call...", "incoming");
       } else if (msg.type === "call_answer") {
         if (peerConnection && msg.signal) {
-          peerConnection.setRemoteDescription(new RTCSessionDescription(msg.signal));
-          showCallModal(activeCallTarget || msg.from, "In call", false, true);
+          peerConnection.setRemoteDescription(new RTCSessionDescription(msg.signal))
+            .then(() => flushIceCandidates());
+          showCallModal(activeCallTarget || msg.from, "Connecting audio...", "active");
         }
       } else if (msg.type === "call_signal") {
-        if (peerConnection && msg.signal && msg.signal.candidate) {
-          peerConnection.addIceCandidate(new RTCIceCandidate(msg.signal.candidate));
+        if (msg.signal && msg.signal.candidate) {
+          if (peerConnection && peerConnection.remoteDescription) {
+            peerConnection.addIceCandidate(new RTCIceCandidate(msg.signal.candidate)).catch(() => {});
+          } else {
+            pendingIceCandidates.push(msg.signal.candidate);
+          }
         }
       } else if (msg.type === "call_reject") {
-        pushSystem((msg.from || "User") + " rejected the call.");
-        if (peerConnection) { peerConnection.close(); peerConnection = null; }
-        activeCallTarget = null;
+        pushSystem((msg.from || "User") + " declined the call.");
+        cleanupCallMedia();
         hideCallModal();
       } else if (msg.type === "call_end") {
         pushSystem("Call with " + (msg.from || "user") + " ended.");
-        if (peerConnection) { peerConnection.close(); peerConnection = null; }
-        activeCallTarget = null;
+        cleanupCallMedia();
         hideCallModal();
       } else if (msg.type === "system") {
         pushSystem(msg.text);

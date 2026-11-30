@@ -421,6 +421,7 @@ class ChatServer:
             "type": "call_request",
             "caller": session.username,
             "udp_port": udp_port,
+            "signal": msg.get("signal"),
             "ts": datetime.now().strftime("%H:%M:%S"),
         })
         self.logger.info("Call request: '%s' -> '%s' (UDP port %s)", session.username, target, udp_port)
