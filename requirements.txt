@@ -1,0 +1,7 @@
+# requirements.txt - Python dependencies for the TCP chat application.
+# The core application (src/server.py, src/web.py, src/client.py) uses only
+# the Python standard library. Install these only for voice Python utilities.
+
+# Real-time audio capture/playback for the Python voice benchmark (optional)
+sounddevice>=0.4.6
+numpy>=1.26.0

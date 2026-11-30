@@ -1,0 +1,893 @@
+"""
+web.py - Browser-based WhatsApp-style GUI for the multi-user TCP chat client.
+
+Serves a local web interface using Python's built-in ThreadingHTTPServer.
+Each browser tab opens its own raw TCP socket to src/server.py for text and
+voice notes (TCP, reliable) and uses UDP for real-time voice calls via
+src/voice.py (UDP relay on port 5001).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import socket
+import threading
+import uuid
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qs, urlparse
+
+from src.protocol import FrameBuffer, encode_message
+
+HTML_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TCP Multi-User Chat</title>
+  <style>
+    * { box-sizing: border-box; font-family: Segoe UI, system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: #dadbd3; color: #111b21; height: 100vh; display: flex; flex-direction: column; }
+    .topbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; background: #008069; color: #fff; }
+    .topbar label { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+    .topbar input { padding: 5px 8px; border: none; border-radius: 6px; font-size: 13px; background: #fff; color: #111b21; }
+    .btn { padding: 6px 14px; border: none; background: #25d366; color: #0b141a; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 700; }
+    .btn.secondary { background: #e9edef; color: #111b21; font-weight: 600; }
+    .btn.danger { background: #ef4444; color: #fff; }
+    .btn.small { padding: 4px 10px; font-size: 12px; }
+    .status { margin-left: auto; font-size: 12px; font-weight: 600; background: rgba(0,0,0,0.22); padding: 4px 10px; border-radius: 999px; }
+    .status.ok { background: #25d366; color: #0b141a; }
+
+    .app { flex: 1; display: grid; grid-template-columns: 310px 1fr; min-height: 0; background: #f0f2f5; }
+    .sidebar { background: #fff; border-right: 1px solid #d1d7db; display: flex; flex-direction: column; min-height: 0; }
+    .sidebar-section { padding: 10px 12px; border-bottom: 1px solid #e9edef; }
+    .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #008069; letter-spacing: 0.04em; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
+    .chat-list { overflow-y: auto; max-height: 210px; }
+    .chat-list.users { flex: 1; max-height: none; }
+    .chat-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; }
+    .chat-item:hover { background: #f5f6f6; }
+    .chat-item.active { background: #e7fce3; }
+    .avatar { width: 36px; height: 36px; border-radius: 50%; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .avatar.group { background: #008069; }
+    .avatar.dm { background: #53bdeb; }
+    .chat-meta { flex: 1; min-width: 0; }
+    .chat-name { font-size: 14px; font-weight: 600; color: #111b21; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-sub { font-size: 12px; color: #667781; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge { background: #25d366; color: #fff; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; }
+    .row { display: flex; gap: 6px; margin-top: 8px; }
+    .row input { flex: 1; padding: 6px 10px; border: 1px solid #d1d7db; border-radius: 8px; font-size: 13px; min-width: 0; }
+
+    .chat-pane { display: flex; flex-direction: column; min-height: 0; background: #efeae2; }
+    .chat-header { background: #f0f2f5; padding: 10px 16px; border-bottom: 1px solid #d1d7db; display: flex; align-items: center; gap: 12px; }
+    .chat-header-actions { margin-left: auto; display: flex; gap: 6px; }
+    .messages { flex: 1; overflow-y: auto; padding: 16px 24px; display: flex; flex-direction: column; gap: 6px; }
+    .bubble-row { display: flex; flex-direction: column; max-width: 72%; }
+    .bubble-row.me { align-self: flex-end; align-items: flex-end; }
+    .bubble-row.them { align-self: flex-start; align-items: flex-start; }
+    .bubble { padding: 7px 11px 6px; border-radius: 8px; box-shadow: 0 1px 1px rgba(11,20,26,0.13); position: relative; word-wrap: break-word; font-size: 14px; line-height: 1.4; }
+    .bubble-row.me .bubble { background: #d9fdd3; border-top-right-radius: 2px; }
+    .bubble-row.them .bubble { background: #ffffff; border-top-left-radius: 2px; }
+    .sender-name { font-size: 12px; font-weight: 700; color: #008069; margin-bottom: 2px; }
+    .msg-footer { font-size: 11px; color: #667781; text-align: right; margin-top: 3px; margin-left: 12px; }
+    .sys-pill { align-self: center; background: rgba(255,255,255,0.9); color: #54656f; font-size: 12px; padding: 4px 12px; border-radius: 8px; box-shadow: 0 1px 1px rgba(11,20,26,0.08); margin: 4px 0; }
+    .sys-pill.err { background: #fee2e2; color: #b91c1c; }
+
+    .composer { background: #f0f2f5; padding: 10px 16px; display: flex; gap: 10px; align-items: center; border-top: 1px solid #d1d7db; }
+    .composer input { flex: 1; padding: 10px 14px; border: none; border-radius: 20px; font-size: 14px; background: #fff; outline: none; }
+    .send-btn { padding: 9px 18px; border: none; border-radius: 20px; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer; }
+    .send-btn:hover { background: #008069; }
+    .mic-btn { width: 40px; height: 40px; border: none; border-radius: 50%; background: #e9edef; color: #54656f; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .mic-btn.recording { background: #ef4444; color: #fff; animation: pulse 1s infinite; }
+    @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
+    .voice-bubble { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+    .voice-bubble audio { max-width: 220px; height: 32px; }
+    .voice-bubble .vn-label { font-size: 11px; color: #667781; }
+    .call-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 999; }
+    .call-card { background: #111b21; color: #fff; border-radius: 16px; padding: 32px 40px; text-align: center; min-width: 280px; }
+    .call-card .call-name { font-size: 22px; font-weight: 700; margin-bottom: 6px; }
+    .call-card .call-status { font-size: 14px; color: #8696a0; margin-bottom: 24px; }
+    .call-actions { display: flex; gap: 20px; justify-content: center; }
+    .call-actions button { width: 56px; height: 56px; border: none; border-radius: 50%; font-size: 22px; cursor: pointer; }
+    .call-actions .accept { background: #00a884; }
+    .call-actions .reject { background: #ef4444; }
+    .call-actions .end { background: #ef4444; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <label>Host <input id="host" value="127.0.0.1" size="13" /></label>
+    <label>Port <input id="port" value="5000" size="5" /></label>
+    <label>Username <input id="username" placeholder="alice" size="12" /></label>
+    <button id="connBtn" class="btn" onclick="toggleConnect()">Connect</button>
+    <span id="status" class="status">Disconnected</span>
+  </div>
+
+  <div class="app">
+    <div class="sidebar">
+      <div class="sidebar-section">
+        <div class="section-title">Groups</div>
+        <div id="groupsList" class="chat-list"></div>
+        <div class="row">
+          <input id="newGroup" placeholder="Create new group..." onkeydown="if(event.key==='Enter') createGroup()" />
+          <button class="btn small" onclick="createGroup()">New</button>
+        </div>
+      </div>
+
+      <div class="sidebar-section" style="flex:1; display:flex; flex-direction:column; min-height:0; border-bottom:none;">
+        <div class="section-title">
+          <span>Direct Chats (1-to-1 / 1-to-2)</span>
+        </div>
+        <div id="usersList" class="chat-list users"></div>
+        <div class="row">
+          <button class="btn secondary small" style="flex:1" onclick="startMultiDm()">Chat Selected (1-to-2+)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="chat-pane">
+      <div class="chat-header">
+        <div id="headerAvatar" class="avatar group">#</div>
+        <div>
+          <div id="headerTitle" class="chat-name">#general</div>
+          <div id="headerSub" class="chat-sub">Group chat</div>
+        </div>
+        <div id="headerActions" class="chat-header-actions"></div>
+      </div>
+
+      <div id="chatLog" class="messages"></div>
+
+      <div class="composer">
+        <button id="micBtn" class="mic-btn" title="Hold to record voice note" onmousedown="startRecording()" onmouseup="stopRecording()" ontouchstart="startRecording()" ontouchend="stopRecording()">&#127908;</button>
+        <input id="msgInput" placeholder="Type a message..." onkeydown="if(event.key==='Enter') sendMsg()" />
+        <button class="send-btn" onclick="sendMsg()">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Incoming call modal -->
+  <div id="callModal" class="call-modal" style="display:none">
+    <div class="call-card">
+      <div id="callName" class="call-name">Unknown</div>
+      <div id="callStatus" class="call-status">Incoming voice call...</div>
+      <div class="call-actions">
+        <button class="accept" id="acceptBtn" onclick="acceptCall()" title="Accept">&#128222;</button>
+        <button class="reject" id="rejectBtn" onclick="rejectCall()" title="Reject">&#128222;</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("host")) document.getElementById("host").value = params.get("host");
+    if (params.get("port")) document.getElementById("port").value = params.get("port");
+    if (params.get("username")) document.getElementById("username").value = params.get("username");
+
+    let sessionId = null;
+    let myUsername = null;
+    let activeThread = "group:general";
+    let groupsData = {};
+    let usersData = [];
+    let selectedUsers = new Set();
+    let threads = { "group:general": [] };
+    let unread = {};
+    let pollTimer = null;
+
+    // --- Voice Note Recording (MediaRecorder API, sent over TCP) ---
+    let mediaRecorder = null;
+    let audioChunks = [];
+
+    async function startRecording() {
+      if (!sessionId) return;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        audioChunks = [];
+        mediaRecorder = new MediaRecorder(stream);
+        mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+        mediaRecorder.onstop = sendVoiceNote;
+        mediaRecorder.start();
+        document.getElementById("micBtn").classList.add("recording");
+      } catch (err) {
+        pushSystem("Microphone access denied: " + err.message, true);
+      }
+    }
+
+    function stopRecording() {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+        mediaRecorder.stream.getTracks().forEach(t => t.stop());
+        document.getElementById("micBtn").classList.remove("recording");
+      }
+    }
+
+    async function sendVoiceNote() {
+      if (!audioChunks.length) return;
+      const blob = new Blob(audioChunks, { type: "audio/webm" });
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const b64 = reader.result.split(",")[1];
+        const payload = { type: "voice_note", audio: b64, mime: "audio/webm" };
+        if (activeThread.startsWith("dm:")) {
+          payload.targets = activeThread.slice(3).split(",");
+        } else {
+          payload.group = activeThread.slice(6);
+        }
+        await sendFrame(payload);
+      };
+      reader.readAsDataURL(blob);
+    }
+
+    // --- Voice Call (UDP via browser WebRTC-style using server as signalling over TCP) ---
+    let peerConnection = null;
+    let pendingCallFrom = null;
+    let activeCallTarget = null;
+    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+
+    async function startCall(targetUser) {
+      if (!sessionId) return;
+      activeCallTarget = targetUser;
+      peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => peerConnection.addTrack(t, stream));
+      peerConnection.onicecandidate = e => {
+        if (e.candidate) {
+          sendFrame({ type: "call_signal", target: targetUser, signal: { candidate: e.candidate } });
+        }
+      };
+      peerConnection.ontrack = e => {
+        const audio = new Audio();
+        audio.srcObject = e.streams[0];
+        audio.play();
+      };
+      const offer = await peerConnection.createOffer();
+      await peerConnection.setLocalDescription(offer);
+      sendFrame({ type: "call_request", target: targetUser, signal: offer });
+      showCallModal(targetUser, "Calling...", false);
+    }
+
+    async function acceptCall() {
+      if (!pendingCallFrom) return;
+      hideCallModal();
+      const { from, signal } = pendingCallFrom;
+      activeCallTarget = from;
+      peerConnection = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => peerConnection.addTrack(t, stream));
+      peerConnection.onicecandidate = e => {
+        if (e.candidate) {
+          sendFrame({ type: "call_signal", target: from, signal: { candidate: e.candidate } });
+        }
+      };
+      peerConnection.ontrack = e => {
+        const audio = new Audio();
+        audio.srcObject = e.streams[0];
+        audio.play();
+      };
+      await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
+      const answer = await peerConnection.createAnswer();
+      await peerConnection.setLocalDescription(answer);
+      sendFrame({ type: "call_answer", target: from, signal: answer });
+      pendingCallFrom = null;
+      showCallModal(from, "In call", false, true);
+    }
+
+    function rejectCall() {
+      if (pendingCallFrom) {
+        sendFrame({ type: "call_reject", target: pendingCallFrom.from });
+        pendingCallFrom = null;
+      }
+      hideCallModal();
+    }
+
+    function endCall() {
+      if (activeCallTarget) sendFrame({ type: "call_end", target: activeCallTarget });
+      if (peerConnection) { peerConnection.close(); peerConnection = null; }
+      activeCallTarget = null;
+      hideCallModal();
+    }
+
+    function showCallModal(name, status, showAccept = true, showEnd = false) {
+      document.getElementById("callName").textContent = name;
+      document.getElementById("callStatus").textContent = status;
+      document.getElementById("acceptBtn").style.display = showAccept ? "" : "none";
+      document.getElementById("rejectBtn").innerHTML = showEnd ? "&#128997;" : "&#128222;";
+      document.getElementById("rejectBtn").onclick = showEnd ? endCall : rejectCall;
+      document.getElementById("callModal").style.display = "flex";
+    }
+
+    function hideCallModal() {
+      document.getElementById("callModal").style.display = "none";
+    }
+
+    function threadKeyForDm(targets, sender) {
+      const participants = new Set(targets || []);
+      if (sender) participants.add(sender);
+      if (myUsername) participants.delete(myUsername);
+      const sorted = Array.from(participants).sort();
+      return "dm:" + sorted.join(",");
+    }
+
+    function pushThreadItem(key, item) {
+      if (!threads[key]) threads[key] = [];
+      threads[key].push(item);
+      if (key !== activeThread) {
+        unread[key] = (unread[key] || 0) + 1;
+      }
+      if (key === activeThread) {
+        renderMessages();
+      } else {
+        renderSidebar();
+      }
+    }
+
+    function pushSystem(text, isErr = false) {
+      pushThreadItem(activeThread, { kind: "sys", text, isErr });
+    }
+
+    function selectThread(key) {
+      activeThread = key;
+      unread[key] = 0;
+      renderHeader();
+      renderSidebar();
+      renderMessages();
+    }
+
+    function renderHeader() {
+      const av = document.getElementById("headerAvatar");
+      const title = document.getElementById("headerTitle");
+      const sub = document.getElementById("headerSub");
+      const actions = document.getElementById("headerActions");
+      actions.innerHTML = "";
+
+      if (activeThread.startsWith("group:")) {
+        const gname = activeThread.slice(6);
+        const members = groupsData[gname] || [];
+        const joined = myUsername && members.includes(myUsername);
+        av.className = "avatar group";
+        av.textContent = "#";
+        title.textContent = "#" + gname;
+        sub.textContent = members.length ? `Members: ${members.join(", ")}` : "Group chat";
+
+        if (sessionId) {
+          if (!joined) {
+            const b = document.createElement("button");
+            b.className = "btn small";
+            b.textContent = "Join Group";
+            b.onclick = () => sendFrame({type: "group_join", group: gname});
+            actions.appendChild(b);
+          } else if (gname !== "general") {
+            const b = document.createElement("button");
+            b.className = "btn secondary small";
+            b.textContent = "Leave";
+            b.onclick = () => {
+              sendFrame({type: "group_leave", group: gname});
+              selectThread("group:general");
+            };
+            actions.appendChild(b);
+          }
+        }
+      } else {
+        const targets = activeThread.slice(3).split(",");
+        av.className = "avatar dm";
+        av.textContent = targets.length > 1 ? String(targets.length) : targets[0].slice(0, 2).toUpperCase();
+        title.textContent = targets.join(", ");
+        sub.textContent = targets.length > 1 ? "Multi-user Direct Message (1-to-" + targets.length + ")" : "Direct Message (1-to-1)";
+
+        // Voice call button (1-to-1 DMs only)
+        if (sessionId && targets.length === 1) {
+          const callBtn = document.createElement("button");
+          callBtn.className = "btn small";
+          callBtn.style.background = "#00a884";
+          callBtn.style.color = "#fff";
+          callBtn.innerHTML = "&#128222; Call";
+          callBtn.onclick = () => startCall(targets[0]);
+          actions.appendChild(callBtn);
+        }
+      }
+    }
+
+    function renderMessages() {
+      const log = document.getElementById("chatLog");
+      log.innerHTML = "";
+      const items = threads[activeThread] || [];
+      items.forEach(item => {
+        if (item.kind === "sys") {
+          const pill = document.createElement("div");
+          pill.className = "sys-pill" + (item.isErr ? " err" : "");
+          pill.textContent = item.text;
+          log.appendChild(pill);
+          return;
+        }
+        const isMe = item.sender === myUsername;
+        const row = document.createElement("div");
+        row.className = "bubble-row " + (isMe ? "me" : "them");
+
+        const bubble = document.createElement("div");
+        bubble.className = "bubble";
+
+        if (!isMe) {
+          const s = document.createElement("div");
+          s.className = "sender-name";
+          s.textContent = item.sender;
+          bubble.appendChild(s);
+        }
+
+        if (item.kind === "voice") {
+          // Voice note bubble with inline audio player
+          const vw = document.createElement("div");
+          vw.className = "voice-bubble";
+          vw.innerHTML = `<span>&#127908;</span>`;
+          const aud = document.createElement("audio");
+          aud.controls = true;
+          aud.src = "data:" + item.mime + ";base64," + item.audio;
+          vw.appendChild(aud);
+          bubble.appendChild(vw);
+        } else {
+          const body = document.createElement("div");
+          body.textContent = item.text;
+          bubble.appendChild(body);
+        }
+
+        const foot = document.createElement("div");
+        foot.className = "msg-footer";
+        foot.textContent = item.ts || "";
+        bubble.appendChild(foot);
+
+        row.appendChild(bubble);
+        log.appendChild(row);
+      });
+      log.scrollTop = log.scrollHeight;
+    }
+
+    function renderSidebar() {
+      const gDiv = document.getElementById("groupsList");
+      gDiv.innerHTML = "";
+      Object.entries(groupsData).forEach(([gname, members]) => {
+        const key = "group:" + gname;
+        const item = document.createElement("div");
+        item.className = "chat-item" + (activeThread === key ? " active" : "");
+        const joined = myUsername && members.includes(myUsername);
+        const count = unread[key] || 0;
+        item.innerHTML = `
+          <div class="avatar group">#</div>
+          <div class="chat-meta">
+            <div class="chat-name">#${gname}</div>
+            <div class="chat-sub">${joined ? "Joined" : "Click to view"} - ${members.length} online</div>
+          </div>
+          ${count ? `<span class="badge">${count}</span>` : ""}
+        `;
+        item.onclick = () => selectThread(key);
+        gDiv.appendChild(item);
+      });
+
+      const uDiv = document.getElementById("usersList");
+      uDiv.innerHTML = "";
+      usersData.forEach(u => {
+        if (u === myUsername) return;
+        const key = "dm:" + u;
+        const count = unread[key] || 0;
+        const item = document.createElement("div");
+        item.className = "chat-item" + (activeThread === key ? " active" : "");
+
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = selectedUsers.has(u);
+        cb.onclick = (e) => e.stopPropagation();
+        cb.onchange = () => {
+          if (cb.checked) selectedUsers.add(u);
+          else selectedUsers.delete(u);
+        };
+
+        const av = document.createElement("div");
+        av.className = "avatar dm";
+        av.textContent = u.slice(0, 2).toUpperCase();
+
+        const meta = document.createElement("div");
+        meta.className = "chat-meta";
+        meta.innerHTML = `<div class="chat-name">${u}</div><div class="chat-sub">Click for 1-to-1 chat</div>`;
+
+        item.appendChild(cb);
+        item.appendChild(av);
+        item.appendChild(meta);
+        if (count) {
+          const b = document.createElement("span");
+          b.className = "badge";
+          b.textContent = String(count);
+          item.appendChild(b);
+        }
+        item.onclick = () => selectThread(key);
+        uDiv.appendChild(item);
+      });
+    }
+
+    function setConnectedUi(connected, infoText) {
+      const btn = document.getElementById("connBtn");
+      const st = document.getElementById("status");
+      ["host", "port", "username"].forEach(id => document.getElementById(id).disabled = connected);
+      if (connected) {
+        btn.textContent = "Disconnect";
+        btn.className = "btn danger";
+        st.textContent = infoText;
+        st.className = "status ok";
+      } else {
+        btn.textContent = "Connect";
+        btn.className = "btn";
+        st.textContent = "Disconnected";
+        st.className = "status";
+        groupsData = {};
+        usersData = [];
+        renderSidebar();
+        renderHeader();
+      }
+    }
+
+    async function toggleConnect() {
+      if (sessionId) {
+        await fetch("/api/disconnect", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({session_id: sessionId})
+        });
+        cleanupSession();
+        return;
+      }
+
+      const host = document.getElementById("host").value.trim();
+      const port = parseInt(document.getElementById("port").value.trim(), 10);
+      const username = document.getElementById("username").value.trim();
+      if (!host || !port || !username) {
+        pushSystem("Host, Port, and Username are required.", true);
+        return;
+      }
+
+      const res = await fetch("/api/connect", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({host, port, username})
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        pushSystem(data.error || "Connection failed", true);
+        return;
+      }
+
+      sessionId = data.session_id;
+      setConnectedUi(true, `Connected (${data.local} -> ${data.remote})`);
+      pollTimer = setInterval(pollEvents, 200);
+    }
+
+    function cleanupSession() {
+      sessionId = null;
+      myUsername = null;
+      selectedUsers.clear();
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      setConnectedUi(false, "");
+    }
+
+    async function pollEvents() {
+      if (!sessionId) return;
+      try {
+        const res = await fetch(`/api/poll?session_id=${encodeURIComponent(sessionId)}`);
+        if (!res.ok) { cleanupSession(); return; }
+        const data = await res.json();
+        for (const ev of data.events) {
+          if (ev.kind === "disconnected") {
+            pushSystem(ev.payload);
+            cleanupSession();
+          } else if (ev.kind === "error") {
+            pushSystem("Protocol error: " + ev.payload, true);
+          } else if (ev.kind === "message") {
+            handleMsg(ev.payload);
+          }
+        }
+      } catch (e) {
+        cleanupSession();
+      }
+    }
+
+    function handleMsg(msg) {
+      if (msg.type === "welcome") {
+        myUsername = msg.username;
+        groupsData = msg.groups || {};
+        usersData = msg.users || [];
+        pushSystem(msg.message);
+        renderSidebar();
+        renderHeader();
+      } else if (msg.type === "state") {
+        groupsData = msg.groups || {};
+        usersData = msg.users || [];
+        renderSidebar();
+        renderHeader();
+      } else if (msg.type === "group_msg") {
+        pushThreadItem("group:" + msg.group, {
+          kind: "msg",
+          sender: msg.sender,
+          text: msg.text,
+          ts: msg.ts
+        });
+      } else if (msg.type === "dm") {
+        const key = threadKeyForDm(msg.targets, msg.sender);
+        pushThreadItem(key, {
+          kind: "msg",
+          sender: msg.sender,
+          text: msg.text,
+          ts: msg.ts
+        });
+      } else if (msg.type === "voice_note") {
+        const key = msg.targets
+          ? threadKeyForDm(msg.targets, msg.sender)
+          : "group:" + msg.group;
+        pushThreadItem(key, {
+          kind: "voice",
+          sender: msg.sender,
+          audio: msg.audio,
+          mime: msg.mime || "audio/webm",
+          ts: msg.ts
+        });
+      } else if (msg.type === "call_request") {
+        pendingCallFrom = { from: msg.caller, signal: msg.signal };
+        showCallModal(msg.caller, "Incoming voice call...", true, false);
+      } else if (msg.type === "call_answer") {
+        if (peerConnection && msg.signal) {
+          peerConnection.setRemoteDescription(new RTCSessionDescription(msg.signal));
+          showCallModal(activeCallTarget || msg.from, "In call", false, true);
+        }
+      } else if (msg.type === "call_signal") {
+        if (peerConnection && msg.signal && msg.signal.candidate) {
+          peerConnection.addIceCandidate(new RTCIceCandidate(msg.signal.candidate));
+        }
+      } else if (msg.type === "call_reject") {
+        pushSystem((msg.from || "User") + " rejected the call.");
+        if (peerConnection) { peerConnection.close(); peerConnection = null; }
+        activeCallTarget = null;
+        hideCallModal();
+      } else if (msg.type === "call_end") {
+        pushSystem("Call with " + (msg.from || "user") + " ended.");
+        if (peerConnection) { peerConnection.close(); peerConnection = null; }
+        activeCallTarget = null;
+        hideCallModal();
+      } else if (msg.type === "system") {
+        pushSystem(msg.text);
+      } else if (msg.type === "error") {
+        pushSystem(`[${msg.code}] ${msg.message}`, true);
+        if (msg.code === "INVALID_USERNAME" || msg.code === "USERNAME_TAKEN") {
+          cleanupSession();
+        }
+      }
+    }
+
+    async function sendFrame(payload) {
+      if (!sessionId) {
+        pushSystem("Connect to a server first.", true);
+        return;
+      }
+      await fetch("/api/send", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({session_id: sessionId, payload})
+      });
+    }
+
+    function createGroup() {
+      const input = document.getElementById("newGroup");
+      const group = input.value.trim().toLowerCase();
+      if (!group) return;
+      sendFrame({type: "group_create", group});
+      input.value = "";
+      selectThread("group:" + group);
+    }
+
+    function startMultiDm() {
+      const chosen = Array.from(selectedUsers).sort();
+      if (chosen.length === 0) {
+        pushSystem("Check 1 or more users to start a direct chat.", true);
+        return;
+      }
+      selectThread("dm:" + chosen.join(","));
+    }
+
+    function sendMsg() {
+      const input = document.getElementById("msgInput");
+      const text = input.value.trim();
+      if (!text) return;
+      if (activeThread.startsWith("dm:")) {
+        const targets = activeThread.slice(3).split(",");
+        sendFrame({type: "dm", targets, text});
+      } else {
+        const group = activeThread.slice(6);
+        sendFrame({type: "group_msg", group, text});
+      }
+      input.value = "";
+    }
+
+    renderHeader();
+  </script>
+</body>
+</html>
+"""
+
+
+@dataclass
+class WebTcpSession:
+    """Holds one browser tab's raw TCP socket and incoming event queue."""
+
+    sock: socket.socket
+    events: queue.Queue[dict[str, Any]] = field(default_factory=queue.Queue)
+    running: threading.Event = field(default_factory=threading.Event)
+    send_lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def send(self, payload: dict[str, Any]) -> None:
+        data = encode_message(payload)
+        with self.send_lock:
+            self.sock.sendall(data)
+
+    def close(self) -> None:
+        self.running.clear()
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+SESSIONS: dict[str, WebTcpSession] = {}
+SESSIONS_LOCK = threading.Lock()
+
+
+def _tcp_reader(session_id: str, sess: WebTcpSession) -> None:
+    buffer = FrameBuffer()
+    while sess.running.is_set():
+        try:
+            chunk = sess.sock.recv(4096)
+        except OSError as exc:
+            if sess.running.is_set():
+                sess.events.put({"kind": "disconnected", "payload": f"Socket error: {exc}"})
+            break
+        if not chunk:
+            if sess.running.is_set():
+                sess.events.put({"kind": "disconnected", "payload": "Server closed the connection."})
+            break
+        for msg, err in buffer.feed(chunk):
+            if err:
+                sess.events.put({"kind": "error", "payload": err})
+            elif msg:
+                sess.events.put({"kind": "message", "payload": msg})
+    sess.close()
+
+
+class ChatWebHandler(BaseHTTPRequestHandler):
+    """HTTP handler for the local browser chat UI and TCP bridge API."""
+
+    def log_message(self, format: str, *args: Any) -> None:
+        return
+
+    def _send_json(self, code: int, data: dict[str, Any]) -> None:
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length", "0"))
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        return json.loads(raw.decode("utf-8"))
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        if parsed.path == "/":
+            body = HTML_PAGE.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if parsed.path == "/api/poll":
+            qs = parse_qs(parsed.query)
+            sid = (qs.get("session_id") or [""])[0]
+            with SESSIONS_LOCK:
+                sess = SESSIONS.get(sid)
+            if sess is None:
+                self._send_json(404, {"error": "Unknown session"})
+                return
+            events: list[dict[str, Any]] = []
+            while not sess.events.empty():
+                events.append(sess.events.get_nowait())
+            self._send_json(200, {"events": events})
+            return
+
+        self._send_json(404, {"error": "Not found"})
+
+    def do_POST(self) -> None:
+        try:
+            body = self._read_json()
+        except Exception:
+            self._send_json(400, {"error": "Invalid JSON body"})
+            return
+
+        if self.path == "/api/connect":
+            host = str(body.get("host", "127.0.0.1")).strip()
+            port = int(body.get("port", 5000))
+            username = str(body.get("username", "")).strip()
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(5.0)
+                sock.connect((host, port))
+                sock.settimeout(None)
+            except OSError as exc:
+                self._send_json(502, {"error": f"TCP connect failed: {exc}"})
+                return
+
+            sid = uuid.uuid4().hex
+            sess = WebTcpSession(sock=sock)
+            sess.running.set()
+            with SESSIONS_LOCK:
+                SESSIONS[sid] = sess
+
+            threading.Thread(target=_tcp_reader, args=(sid, sess), daemon=True).start()
+            sess.send({"type": "register", "username": username})
+            local_ip, local_port = sock.getsockname()
+            self._send_json(200, {"session_id": sid, "local": f"{local_ip}:{local_port}", "remote": f"{host}:{port}"})
+            return
+
+        sid = str(body.get("session_id", ""))
+        with SESSIONS_LOCK:
+            sess = SESSIONS.get(sid)
+        if sess is None:
+            self._send_json(404, {"error": "Unknown session"})
+            return
+
+        if self.path == "/api/disconnect":
+            try:
+                sess.send({"type": "quit"})
+            except OSError:
+                pass
+            sess.close()
+            with SESSIONS_LOCK:
+                SESSIONS.pop(sid, None)
+            self._send_json(200, {"ok": True})
+            return
+
+        if self.path == "/api/send":
+            payload = body.get("payload")
+            if not isinstance(payload, dict):
+                self._send_json(400, {"error": "Missing payload"})
+                return
+            try:
+                sess.send(payload)
+            except OSError as exc:
+                self._send_json(502, {"error": str(exc)})
+                return
+            self._send_json(200, {"ok": True})
+            return
+
+        self._send_json(404, {"error": "Not found"})
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Browser Web UI for TCP Chat")
+    parser.add_argument("--web-host", default="127.0.0.1", help="Web UI bind host (default: 127.0.0.1)")
+    parser.add_argument("--web-port", type=int, default=int(os.getenv("WEB_PORT", "8080")), help="Web UI port (default: 8080)")
+    args = parser.parse_args()
+
+    httpd = ThreadingHTTPServer((args.web_host, args.web_port), ChatWebHandler)
+    print(f"TCP Chat Web UI running at http://{args.web_host}:{args.web_port}")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("Shutting down Web UI...")
+    finally:
+        with SESSIONS_LOCK:
+            for sess in list(SESSIONS.values()):
+                sess.close()
+            SESSIONS.clear()
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()
