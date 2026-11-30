@@ -335,7 +335,12 @@ HTML_PAGE = """<!DOCTYPE html>
     loadIceServers();
 
     function createPeerConnection(targetUser) {
-      const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+      const pc = new RTCPeerConnection({
+        iceServers: ICE_SERVERS,
+        iceTransportPolicy: "all",    // try STUN first, TURN as fallback
+        bundlePolicy: "max-bundle",
+        rtcpMuxPolicy: "require"
+      });
       pendingIceCandidates = [];
       pc.onicecandidate = e => {
         if (e.candidate) {
@@ -379,6 +384,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     async function startCall(targetUser) {
       if (!sessionId) return;
+      await loadIceServers();   // always fetch fresh TURN credentials before calling
       try {
         localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (err) {
@@ -401,6 +407,7 @@ HTML_PAGE = """<!DOCTYPE html>
         hideCallModal();
         return;
       }
+      await loadIceServers();   // fetch fresh TURN creds before answering
       const { from, signal } = pendingCallFrom;
       try {
         localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -984,13 +991,21 @@ class ChatWebHandler(BaseHTTPRequestHandler):
                 {"urls": "stun:stun1.l.google.com:19302"},
             ]
             turn_url = os.getenv("TURN_URL", "").strip()
-            if turn_url:
-                entry: dict[str, Any] = {"urls": turn_url}
-                if os.getenv("TURN_USER"):
-                    entry["username"] = os.getenv("TURN_USER")
-                if os.getenv("TURN_PASS"):
-                    entry["credential"] = os.getenv("TURN_PASS")
-                ice.append(entry)
+            turn_user = os.getenv("TURN_USER", "").strip()
+            turn_pass = os.getenv("TURN_PASS", "").strip()
+            if turn_url and turn_user and turn_pass:
+                import re as _re
+                m = _re.match(r"turns?:([^:?]+):?(\d+)?", turn_url)
+                if m:
+                    turn_host = m.group(1)
+                    turn_port = m.group(2) or "5001"
+                    creds: dict[str, Any] = {"username": turn_user, "credential": turn_pass}
+                    # UDP relay (primary)
+                    ice.append({"urls": f"turn:{turn_host}:{turn_port}?transport=udp", **creds})
+                    # TCP relay (fallback for firewalled networks / mobile)
+                    ice.append({"urls": f"turn:{turn_host}:{turn_port}?transport=tcp", **creds})
+                else:
+                    ice.append({"urls": turn_url, "username": turn_user, "credential": turn_pass})
             self._send_json(200, {"iceServers": ice})
             return
 
