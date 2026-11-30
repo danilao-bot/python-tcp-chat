@@ -318,7 +318,21 @@ HTML_PAGE = """<!DOCTYPE html>
     let callTimerInterval = null;
     let callSeconds = 0;
     let isMuted = false;
-    const ICE_SERVERS = [{ urls: "stun:stun.l.google.com:19302" }];
+    let ICE_SERVERS = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" }
+    ];
+
+    async function loadIceServers() {
+      try {
+        const r = await fetch("/api/ice");
+        if (r.ok) {
+          const d = await r.json();
+          if (Array.isArray(d.iceServers) && d.iceServers.length) ICE_SERVERS = d.iceServers;
+        }
+      } catch (_) {}
+    }
+    loadIceServers();
 
     function createPeerConnection(targetUser) {
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
@@ -962,6 +976,22 @@ class ChatWebHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+            return
+
+        if parsed.path == "/api/ice":
+            ice: list[dict[str, Any]] = [
+                {"urls": "stun:stun.l.google.com:19302"},
+                {"urls": "stun:stun1.l.google.com:19302"},
+            ]
+            turn_url = os.getenv("TURN_URL", "").strip()
+            if turn_url:
+                entry: dict[str, Any] = {"urls": turn_url}
+                if os.getenv("TURN_USER"):
+                    entry["username"] = os.getenv("TURN_USER")
+                if os.getenv("TURN_PASS"):
+                    entry["credential"] = os.getenv("TURN_PASS")
+                ice.append(entry)
+            self._send_json(200, {"iceServers": ice})
             return
 
         if parsed.path == "/api/poll":

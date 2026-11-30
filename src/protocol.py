@@ -12,7 +12,7 @@ import json
 import re
 from typing import Any
 
-MAX_FRAME_BYTES = 65536
+MAX_FRAME_BYTES = 6 * 1024 * 1024  # 6 MB to accommodate base64 voice notes
 MAX_TEXT_LENGTH = 2000
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_-]{2,20}$")
 GROUP_RE = re.compile(r"^[A-Za-z0-9_-]{2,24}$")
@@ -81,6 +81,7 @@ class FrameBuffer:
     def __init__(self, max_bytes: int = MAX_FRAME_BYTES) -> None:
         self._buffer = bytearray()
         self._max_bytes = max_bytes
+        self._discard_until_newline = False
 
     def feed(self, chunk: bytes) -> list[tuple[dict[str, Any] | None, str | None]]:
         """
@@ -101,8 +102,15 @@ class FrameBuffer:
             if newline_idx == -1:
                 if len(self._buffer) > self._max_bytes:
                     self._buffer.clear()
-                    results.append((None, f"Frame exceeds maximum size of {self._max_bytes} bytes."))
+                    if not self._discard_until_newline:
+                        self._discard_until_newline = True
+                        results.append((None, f"Frame exceeds maximum size of {self._max_bytes} bytes."))
                 break
+
+            if self._discard_until_newline:
+                del self._buffer[: newline_idx + 1]
+                self._discard_until_newline = False
+                continue
 
             line_bytes = bytes(self._buffer[:newline_idx])
             del self._buffer[: newline_idx + 1]
