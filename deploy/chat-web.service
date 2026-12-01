@@ -1,0 +1,18 @@
+[Unit]
+Description=TCP Chat Web UI
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/python-tcp-chat
+# TURN settings served to browsers via /api/ice (must match deploy/turnserver.conf)
+Environment="TURN_URL=turn:<PUBLIC_IP>:5001"
+Environment="TURN_USER=<TURN_USER>"
+Environment="TURN_PASS=<TURN_PASSWORD>"
+ExecStart=/usr/bin/python3 -m src.web --web-host 0.0.0.0 --web-port 8080
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
