@@ -341,7 +341,8 @@ HTML_PAGE = """<!DOCTYPE html>
         bundlePolicy: "max-bundle",
         rtcpMuxPolicy: "require"
       });
-      pendingIceCandidates = [];
+      // NOTE: do not clear pendingIceCandidates here; the callee queues the
+      // caller's candidates while ringing and must keep them until accept.
       pc.onicecandidate = e => {
         if (e.candidate) {
           sendFrame({ type: "call_signal", target: targetUser, signal: { candidate: e.candidate } });
@@ -393,6 +394,7 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       activeCallTarget = targetUser;
       isMuted = false;
+      pendingIceCandidates = [];
       peerConnection = createPeerConnection(targetUser);
       localCallStream.getTracks().forEach(t => peerConnection.addTrack(t, localCallStream));
       const offer = await peerConnection.createOffer();
@@ -443,6 +445,7 @@ HTML_PAGE = """<!DOCTYPE html>
         sendFrame({ type: "call_reject", target: pendingCallFrom.from });
         pendingCallFrom = null;
       }
+      pendingIceCandidates = [];
       hideCallModal();
     }
 
