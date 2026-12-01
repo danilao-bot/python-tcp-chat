@@ -33,35 +33,43 @@ HTML_PAGE = """<!DOCTYPE html>
     :root { --app-height: 100dvh; }
     * { box-sizing: border-box; font-family: Segoe UI, system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; overscroll-behavior: none; }
-    body { background: #dadbd3; color: #111b21; height: var(--app-height); display: flex; flex-direction: column; }
+    body { background: #dadbd3; color: #111b21; height: var(--app-height); display: flex; flex-direction: column; align-items: center; }
     button, input { touch-action: manipulation; }
 
-    .topbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 14px; padding-top: max(8px, env(safe-area-inset-top)); background: #008069; color: #fff; flex-shrink: 0; }
-    .conn-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .app-shell { width: 100%; max-width: 1480px; height: 100%; display: flex; flex-direction: column; min-height: 0; background: #f0f2f5; box-shadow: 0 2px 16px rgba(11,20,26,0.14); }
+
+    .topbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 9px 16px; padding-top: max(9px, env(safe-area-inset-top)); background: #008069; color: #fff; flex-shrink: 0; box-shadow: 0 1px 3px rgba(0,0,0,0.12); z-index: 10; }
+    .conn-fields { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 auto; min-width: 0; }
     .conn-adv { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .conn-main { display: flex; gap: 8px; align-items: center; }
-    .topbar label { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
-    .topbar input { padding: 6px 9px; border: none; border-radius: 6px; font-size: 13px; background: #fff; color: #111b21; min-width: 0; }
-    .gear-btn { display: none; padding: 6px 10px; border: none; border-radius: 6px; background: rgba(255,255,255,0.2); color: #fff; font-size: 14px; cursor: pointer; }
-    .btn { padding: 6px 14px; border: none; background: #25d366; color: #0b141a; border-radius: 6px; cursor: pointer; font-size: 13px; font-weight: 700; min-height: 34px; }
+    .topbar label { font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px; color: rgba(255,255,255,0.92); }
+    .topbar input { padding: 6px 10px; border: none; border-radius: 7px; font-size: 13px; background: #fff; color: #111b21; min-width: 0; height: 34px; box-shadow: inset 0 1px 2px rgba(0,0,0,0.06); }
+    .topbar input:disabled { background: rgba(255,255,255,0.82); color: #54656f; }
+    .gear-btn { display: none; padding: 6px 10px; border: none; border-radius: 7px; background: rgba(255,255,255,0.2); color: #fff; font-size: 14px; cursor: pointer; }
+    .btn { padding: 6px 14px; border: none; background: #25d366; color: #0b141a; border-radius: 7px; cursor: pointer; font-size: 13px; font-weight: 700; min-height: 34px; transition: filter 0.15s ease, opacity 0.15s ease; display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+    .btn:hover:not(:disabled) { filter: brightness(0.95); }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn.secondary { background: #e9edef; color: #111b21; font-weight: 600; }
     .btn.danger { background: #ef4444; color: #fff; }
-    .btn.small { padding: 5px 11px; font-size: 12px; min-height: 30px; }
-    .status { margin-left: auto; font-size: 12px; font-weight: 600; background: rgba(0,0,0,0.22); padding: 4px 10px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .btn.small { padding: 5px 12px; font-size: 12px; min-height: 30px; }
+    .status { margin-left: auto; font-size: 12px; font-weight: 600; background: rgba(0,0,0,0.22); padding: 5px 12px; border-radius: 999px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: min(360px, 100%); flex-shrink: 1; }
     .status.ok { background: #25d366; color: #0b141a; }
 
-    .app { flex: 1; display: grid; grid-template-columns: 310px 1fr; min-height: 0; background: #f0f2f5; position: relative; }
-    .sidebar { background: #fff; border-right: 1px solid #d1d7db; display: flex; flex-direction: column; min-height: 0; }
+    .app { flex: 1; display: grid; grid-template-columns: clamp(250px, 26vw, 320px) 1fr; min-height: 0; background: #f0f2f5; position: relative; }
+    .sidebar { background: #fff; border-right: 1px solid #d1d7db; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
     .sidebar-mobile-bar { display: none; align-items: center; justify-content: space-between; padding: 10px 14px; background: #008069; color: #fff; font-weight: 700; font-size: 15px; }
-    .sidebar-section { padding: 10px 12px; border-bottom: 1px solid #e9edef; }
-    .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #008069; letter-spacing: 0.04em; margin-bottom: 6px; display: flex; justify-content: space-between; align-items: center; }
-    .chat-list { overflow-y: auto; max-height: 210px; -webkit-overflow-scrolling: touch; }
+    .sidebar-section { padding: 12px 12px; border-bottom: 1px solid #e9edef; }
+    .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #008069; letter-spacing: 0.05em; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .chat-list { overflow-y: auto; max-height: clamp(130px, 27vh, 230px); -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: rgba(11,20,26,0.2) transparent; }
     .chat-list.users { flex: 1; max-height: none; }
-    .chat-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; min-height: 48px; }
+    .chat-list::-webkit-scrollbar, .messages::-webkit-scrollbar { width: 6px; }
+    .chat-list::-webkit-scrollbar-thumb, .messages::-webkit-scrollbar-thumb { background: rgba(11,20,26,0.18); border-radius: 999px; }
+    .chat-list::-webkit-scrollbar-track, .messages::-webkit-scrollbar-track { background: transparent; }
+    .list-empty { font-size: 12px; color: #8696a0; padding: 10px 6px; text-align: center; }
+    .chat-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; min-height: 48px; transition: background 0.12s ease; }
     .chat-item:hover { background: #f5f6f6; }
     .chat-item.active { background: #e7fce3; }
-    .avatar { width: 36px; height: 36px; border-radius: 50%; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .avatar { width: 38px; height: 38px; border-radius: 50%; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
     .avatar.group { background: #008069; }
     .avatar.dm { background: #53bdeb; }
     .chat-meta { flex: 1; min-width: 0; }
@@ -69,37 +77,45 @@ HTML_PAGE = """<!DOCTYPE html>
     .chat-sub { font-size: 12px; color: #667781; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .badge { background: #25d366; color: #fff; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; }
     .row { display: flex; gap: 6px; margin-top: 8px; }
-    .row input { flex: 1; padding: 7px 10px; border: 1px solid #d1d7db; border-radius: 8px; font-size: 14px; min-width: 0; }
+    .row input { flex: 1; padding: 7px 10px; border: 1px solid #d1d7db; border-radius: 8px; font-size: 13px; min-width: 0; outline: none; }
+    .row input:focus { border-color: #00a884; }
+    .row input:disabled { background: #f5f6f6; color: #8696a0; }
 
     .chat-pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; background: #efeae2; }
-    .chat-header { background: #f0f2f5; padding: 10px 14px; border-bottom: 1px solid #d1d7db; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+    .chat-header { background: #f0f2f5; padding: 10px 16px; min-height: 58px; border-bottom: 1px solid #d1d7db; display: flex; align-items: center; gap: 12px; flex-shrink: 0; }
     .chat-header-info { flex: 1; min-width: 0; overflow: hidden; }
+    .chat-header-info .chat-name { font-size: 15px; font-weight: 700; }
+    .chat-header-info .chat-sub { font-size: 12px; color: #54656f; }
     .chat-header-actions { margin-left: auto; display: flex; gap: 6px; flex-shrink: 0; }
-    .messages { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 20px; display: flex; flex-direction: column; gap: 6px; -webkit-overflow-scrolling: touch; }
-    .empty-state { margin: auto; max-width: 320px; text-align: center; background: rgba(255,255,255,0.92); color: #54656f; padding: 16px 18px; border-radius: 12px; box-shadow: 0 1px 3px rgba(11,20,26,0.1); font-size: 13px; line-height: 1.5; }
-    .empty-state strong { color: #008069; display: block; font-size: 15px; margin-bottom: 4px; }
-    .bubble-row { display: flex; flex-direction: column; max-width: 75%; }
-    .bubble-row.me { align-self: flex-end; align-items: flex-end; }
-    .bubble-row.them { align-self: flex-start; align-items: flex-start; }
-    .bubble { padding: 7px 11px 6px; border-radius: 8px; box-shadow: 0 1px 1px rgba(11,20,26,0.13); position: relative; word-wrap: break-word; overflow-wrap: anywhere; font-size: 14px; line-height: 1.4; max-width: 100%; }
+    .messages { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 16px clamp(14px, 4vw, 48px); display: flex; flex-direction: column; gap: 8px; -webkit-overflow-scrolling: touch; background-color: #efeae2; background-image: radial-gradient(rgba(11,20,26,0.045) 1px, transparent 1px); background-size: 22px 22px; scrollbar-width: thin; scrollbar-color: rgba(11,20,26,0.2) transparent; }
+    .empty-state { margin: auto; max-width: 340px; text-align: center; background: rgba(255,255,255,0.94); color: #54656f; padding: 18px 20px; border-radius: 12px; box-shadow: 0 1px 4px rgba(11,20,26,0.1); font-size: 13px; line-height: 1.55; }
+    .empty-state strong { color: #008069; display: block; font-size: 15px; margin-bottom: 6px; }
+    .bubble-row { display: flex; flex-direction: column; width: 100%; }
+    .bubble-row.me { align-items: flex-end; }
+    .bubble-row.them { align-items: flex-start; }
+    .bubble { max-width: min(72%, 560px); padding: 8px 12px 6px; border-radius: 10px; box-shadow: 0 1px 1.5px rgba(11,20,26,0.13); position: relative; word-wrap: break-word; overflow-wrap: anywhere; font-size: 14px; line-height: 1.45; }
     .bubble-row.me .bubble { background: #d9fdd3; border-top-right-radius: 2px; }
     .bubble-row.them .bubble { background: #ffffff; border-top-left-radius: 2px; }
-    .sender-name { font-size: 12px; font-weight: 700; color: #008069; margin-bottom: 2px; }
-    .msg-footer { font-size: 11px; color: #667781; text-align: right; margin-top: 3px; margin-left: 12px; }
-    .sys-pill { align-self: center; background: rgba(255,255,255,0.9); color: #54656f; font-size: 12px; padding: 4px 12px; border-radius: 8px; box-shadow: 0 1px 1px rgba(11,20,26,0.08); margin: 4px 0; text-align: center; max-width: 92%; }
+    .sender-name { font-size: 12px; font-weight: 700; color: #008069; margin-bottom: 3px; }
+    .msg-text { white-space: pre-wrap; }
+    .msg-footer { font-size: 11px; color: #667781; text-align: right; margin-top: 4px; display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
+    .sys-pill { align-self: center; background: rgba(255,255,255,0.92); color: #54656f; font-size: 12px; padding: 5px 12px; border-radius: 8px; box-shadow: 0 1px 2px rgba(11,20,26,0.08); margin: 4px 0; text-align: center; max-width: 90%; }
     .sys-pill.err { background: #fee2e2; color: #b91c1c; }
 
-    .composer { background: #f0f2f5; padding: 10px 14px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: center; border-top: 1px solid #d1d7db; flex-shrink: 0; }
-    .composer input { flex: 1; min-width: 0; padding: 10px 14px; border: none; border-radius: 22px; font-size: 15px; background: #fff; outline: none; color: #111b21; }
-    .composer input:disabled { background: #e9edef; color: #667781; }
-    .send-btn { padding: 10px 18px; border: none; border-radius: 22px; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer; flex-shrink: 0; min-height: 42px; }
-    .send-btn:hover { background: #008069; }
+    .composer { background: #f0f2f5; padding: 10px 16px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); display: flex; gap: 8px; align-items: center; border-top: 1px solid #d1d7db; flex-shrink: 0; }
+    .composer input { flex: 1; min-width: 0; padding: 10px 15px; border: 1px solid transparent; border-radius: 22px; font-size: 14px; background: #fff; outline: none; color: #111b21; box-shadow: 0 1px 2px rgba(11,20,26,0.06); }
+    .composer input:focus { border-color: rgba(0,168,132,0.45); box-shadow: 0 0 0 2px rgba(0,168,132,0.16); }
+    .composer input:disabled { background: #e9edef; color: #667781; box-shadow: none; }
+    .send-btn { padding: 10px 20px; border: none; border-radius: 22px; background: #00a884; color: #fff; font-weight: 700; font-size: 14px; cursor: pointer; flex-shrink: 0; min-height: 42px; transition: background 0.15s ease, opacity 0.15s ease; }
+    .send-btn:hover:not(:disabled) { background: #008069; }
     .send-btn:disabled, .mic-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .mic-btn { width: 42px; height: 42px; border: none; border-radius: 50%; background: #e9edef; color: #54656f; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+    .mic-btn { width: 42px; height: 42px; border: none; border-radius: 50%; background: #e9edef; color: #54656f; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; transition: background 0.15s ease, color 0.15s ease; }
+    .mic-btn:hover:not(:disabled) { background: #dce2e6; color: #111b21; }
     .mic-btn.recording { background: #ef4444; color: #fff; animation: pulse 1s infinite; }
     @keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:0.6; } }
-    .voice-bubble { display: flex; align-items: center; gap: 6px; padding: 2px 0; max-width: 100%; }
-    .voice-bubble audio { width: 220px; max-width: 100%; height: 36px; }
+    .voice-bubble { display: flex; align-items: center; gap: 8px; padding: 2px 0; max-width: 100%; }
+    .voice-icon { color: #008069; display: inline-flex; align-items: center; flex-shrink: 0; }
+    .voice-bubble audio { width: min(260px, 42vw); max-width: 100%; height: 36px; }
     .voice-bubble .vn-label { font-size: 11px; color: #667781; }
     .call-modal { position: fixed; inset: 0; background: rgba(0,0,0,0.65); display: flex; align-items: center; justify-content: center; z-index: 999; padding: 16px; }
     .call-card { background: #111b21; color: #fff; border-radius: 16px; padding: 28px 24px; text-align: center; width: min(92vw, 340px); box-shadow: 0 12px 32px rgba(0,0,0,0.4); }
@@ -118,7 +134,17 @@ HTML_PAGE = """<!DOCTYPE html>
     .menu-badge { position: absolute; top: -5px; right: -5px; background: #25d366; color: #fff; font-size: 10px; font-weight: 700; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; display: none; align-items: center; justify-content: center; }
     .menu-badge.show { display: inline-flex; }
 
+    @media (max-width: 1024px) and (min-width: 769px) {
+      .topbar { padding: 8px 12px; gap: 8px; }
+      .topbar input { max-width: 120px; }
+      #port { max-width: 68px; }
+      .status { max-width: 240px; }
+      .messages { padding: 14px 20px; }
+      .bubble { max-width: 80%; }
+    }
+
     @media (max-width: 768px) {
+      .app-shell { box-shadow: none; }
       .topbar { padding: 8px 10px; padding-top: max(8px, env(safe-area-inset-top)); gap: 6px; }
       .conn-fields { width: 100%; gap: 6px; }
       .conn-adv { display: none; width: 100%; gap: 6px; }
@@ -129,14 +155,14 @@ HTML_PAGE = """<!DOCTYPE html>
       .topbar label { font-size: 12px; }
       /* 16px font size prevents iOS Safari auto-zoom on focus */
       .topbar input, .row input, .composer input { font-size: 16px; }
-      .topbar input { flex: 1; width: 100%; padding: 8px 10px; min-height: 38px; }
+      .topbar input { flex: 1; width: 100%; padding: 8px 10px; min-height: 38px; height: auto; }
       .gear-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; min-height: 38px; flex-shrink: 0; }
       .btn { min-height: 38px; padding: 8px 14px; font-size: 14px; }
-      .status { width: 100%; margin-left: 0; text-align: center; font-size: 12px; padding: 4px 8px; }
+      .status { width: 100%; margin-left: 0; text-align: center; font-size: 12px; padding: 4px 8px; max-width: 100%; }
 
       /* Compact single-row topbar once connected on phone */
       body.is-connected .topbar { flex-wrap: nowrap; padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top)); }
-      body.is-connected .conn-fields { width: auto; flex-shrink: 0; }
+      body.is-connected .conn-fields { width: auto; flex-shrink: 0; flex: 0 0 auto; }
       body.is-connected .conn-adv,
       body.is-connected .conn-main label,
       body.is-connected .gear-btn { display: none !important; }
@@ -149,19 +175,19 @@ HTML_PAGE = """<!DOCTYPE html>
       .sidebar.open { display: flex; }
       .sidebar-mobile-bar { display: flex; }
       .menu-btn { display: inline-flex; align-items: center; gap: 4px; }
-      .chat-header { padding: 8px 10px; gap: 8px; }
+      .chat-header { padding: 8px 10px; gap: 8px; min-height: 52px; }
       .chat-header .avatar { width: 34px; height: 34px; font-size: 13px; }
-      .messages { padding: 10px 10px; }
-      .bubble-row { max-width: 88%; }
-      .bubble { font-size: 15px; }
+      .messages { padding: 12px 10px; }
+      .bubble { max-width: 86%; font-size: 15px; }
       .composer { padding: 8px 10px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); gap: 6px; }
       .mic-btn { width: 44px; height: 44px; }
       .send-btn { min-height: 44px; padding: 0 16px; font-size: 15px; }
-      .voice-bubble audio { width: 215px; max-width: 68vw; }
+      .voice-bubble audio { width: min(220px, 62vw); }
     }
   </style>
 </head>
 <body>
+  <div class="app-shell">
   <div class="topbar">
     <div class="conn-fields">
       <div id="connAdv" class="conn-adv">
@@ -169,7 +195,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <label>Port <input id="port" value="5000" size="5" inputmode="numeric" /></label>
       </div>
       <div class="conn-main">
-        <label>User <input id="username" placeholder="Enter username" size="12" autocomplete="username" enterkeyhint="go" onkeydown="if(event.key==='Enter') toggleConnect()" /></label>
+        <label>User <input id="username" placeholder="Enter username" size="13" autocomplete="username" enterkeyhint="go" onkeydown="if(event.key==='Enter') toggleConnect()" /></label>
         <button id="gearBtn" class="gear-btn" type="button" title="Server host &amp; port" onclick="toggleAdvConn()">&#9881;</button>
         <button id="connBtn" class="btn" type="button" onclick="toggleConnect()">Connect</button>
       </div>
@@ -187,8 +213,8 @@ HTML_PAGE = """<!DOCTYPE html>
         <div class="section-title">Groups</div>
         <div id="groupsList" class="chat-list"></div>
         <div class="row">
-          <input id="newGroup" placeholder="Create new group..." enterkeyhint="done" onkeydown="if(event.key==='Enter') createGroup()" />
-          <button class="btn small" type="button" onclick="createGroup()">New</button>
+          <input id="newGroup" placeholder="Create new group..." enterkeyhint="done" onkeydown="if(event.key==='Enter') createGroup()" disabled />
+          <button id="newGroupBtn" class="btn small" type="button" onclick="createGroup()" disabled>New</button>
         </div>
       </div>
 
@@ -198,7 +224,7 @@ HTML_PAGE = """<!DOCTYPE html>
         </div>
         <div id="usersList" class="chat-list users"></div>
         <div class="row">
-          <button class="btn secondary small" type="button" style="flex:1" onclick="startMultiDm()">Chat Selected (1-to-2+)</button>
+          <button id="multiDmBtn" class="btn secondary small" type="button" style="flex:1" onclick="startMultiDm()" disabled>Chat Selected (1-to-2+)</button>
         </div>
       </div>
     </div>
@@ -217,7 +243,14 @@ HTML_PAGE = """<!DOCTYPE html>
       <div id="chatLog" class="messages"></div>
 
       <div class="composer">
-        <button id="micBtn" class="mic-btn" type="button" title="Tap to record voice note" onclick="toggleRecording()" disabled>&#127908;</button>
+        <button id="micBtn" class="mic-btn" type="button" title="Record voice note" aria-label="Record voice note" onclick="toggleRecording()" disabled>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3"></rect>
+            <path d="M5 10a7 7 0 0 0 14 0"></path>
+            <line x1="12" y1="17" x2="12" y2="21"></line>
+            <line x1="8" y1="21" x2="16" y2="21"></line>
+          </svg>
+        </button>
         <div id="recBar" class="rec-bar">
           <span class="rec-dot"></span>
           <span id="recTimer" style="white-space:nowrap;">0:00</span>
@@ -228,6 +261,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <button id="sendBtn" class="send-btn" type="button" onclick="sendMsg()" disabled>Send</button>
       </div>
     </div>
+  </div>
   </div>
 
   <audio id="remoteAudio" autoplay playsinline></audio>
@@ -253,6 +287,7 @@ HTML_PAGE = """<!DOCTYPE html>
 
     let sessionId = null;
     let myUsername = null;
+    let lastUsername = null;
     let activeThread = "group:general";
     let groupsData = {};
     let usersData = [];
@@ -260,6 +295,7 @@ HTML_PAGE = """<!DOCTYPE html>
     let threads = { "group:general": [] };
     let unread = {};
     let pollTimer = null;
+    let pollFailures = 0;
 
     // --- Voice Note Recording (Tap to record, Tap Send/Cancel, sent over TCP) ---
     let mediaRecorder = null;
@@ -638,7 +674,7 @@ HTML_PAGE = """<!DOCTYPE html>
           callBtn.className = "btn small";
           callBtn.style.background = "#00a884";
           callBtn.style.color = "#fff";
-          callBtn.innerHTML = "&#128222; Call";
+          callBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg> Call`;
           callBtn.onclick = () => startCall(targets[0]);
           actions.appendChild(callBtn);
         }
@@ -649,13 +685,14 @@ HTML_PAGE = """<!DOCTYPE html>
       const log = document.getElementById("chatLog");
       log.innerHTML = "";
       const items = threads[activeThread] || [];
+      const activeMe = myUsername || lastUsername;
       if (items.length === 0) {
         const empty = document.createElement("div");
         empty.className = "empty-state";
         if (!sessionId) {
-          empty.innerHTML = "<strong>Welcome to TCP Chat</strong>Enter a username above and tap <b>Connect</b> to join #general, message online users, or send voice notes.";
+          empty.innerHTML = "<strong>Welcome to TCP Chat</strong>Enter a username above and click <b>Connect</b> to join #general, message online users, or send voice notes.";
         } else {
-          empty.innerHTML = "<strong>No messages yet</strong>Send a text message or tap the microphone below to start chatting.";
+          empty.innerHTML = "<strong>No messages yet</strong>Send a text message or use the microphone below to start chatting.";
         }
         log.appendChild(empty);
         return;
@@ -668,7 +705,7 @@ HTML_PAGE = """<!DOCTYPE html>
           log.appendChild(pill);
           return;
         }
-        const isMe = item.sender === myUsername;
+        const isMe = Boolean(activeMe && item.sender === activeMe);
         const row = document.createElement("div");
         row.className = "bubble-row " + (isMe ? "me" : "them");
 
@@ -686,7 +723,7 @@ HTML_PAGE = """<!DOCTYPE html>
           // Voice note bubble with inline audio player
           const vw = document.createElement("div");
           vw.className = "voice-bubble";
-          vw.innerHTML = `<span>&#127908;</span>`;
+          vw.innerHTML = `<span class="voice-icon" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0"></path><line x1="12" y1="17" x2="12" y2="21"></line></svg></span>`;
           const aud = document.createElement("audio");
           aud.controls = true;
           aud.src = "data:" + item.mime + ";base64," + item.audio;
@@ -694,6 +731,7 @@ HTML_PAGE = """<!DOCTYPE html>
           bubble.appendChild(vw);
         } else {
           const body = document.createElement("div");
+          body.className = "msg-text";
           body.textContent = item.text;
           bubble.appendChild(body);
         }
@@ -712,7 +750,14 @@ HTML_PAGE = """<!DOCTYPE html>
     function renderSidebar() {
       const gDiv = document.getElementById("groupsList");
       gDiv.innerHTML = "";
-      Object.entries(groupsData).forEach(([gname, members]) => {
+      const groupEntries = Object.entries(groupsData);
+      if (groupEntries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "list-empty";
+        empty.textContent = sessionId ? "No groups available." : "Connect to view groups.";
+        gDiv.appendChild(empty);
+      }
+      groupEntries.forEach(([gname, members]) => {
         const key = "group:" + gname;
         const item = document.createElement("div");
         item.className = "chat-item" + (activeThread === key ? " active" : "");
@@ -732,8 +777,14 @@ HTML_PAGE = """<!DOCTYPE html>
 
       const uDiv = document.getElementById("usersList");
       uDiv.innerHTML = "";
-      usersData.forEach(u => {
-        if (u === myUsername) return;
+      const otherUsers = usersData.filter(u => u !== myUsername);
+      if (otherUsers.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "list-empty";
+        empty.textContent = sessionId ? "No other users online yet." : "Connect to see online users.";
+        uDiv.appendChild(empty);
+      }
+      otherUsers.forEach(u => {
         const key = "dm:" + u;
         const count = unread[key] || 0;
         const item = document.createElement("div");
@@ -787,11 +838,17 @@ HTML_PAGE = """<!DOCTYPE html>
       const msgInput = document.getElementById("msgInput");
       const sendBtn = document.getElementById("sendBtn");
       const micBtn = document.getElementById("micBtn");
+      const newGroup = document.getElementById("newGroup");
+      const newGroupBtn = document.getElementById("newGroupBtn");
+      const multiDmBtn = document.getElementById("multiDmBtn");
       document.body.classList.toggle("is-connected", connected);
       ["host", "port", "username"].forEach(id => document.getElementById(id).disabled = connected);
       msgInput.disabled = !connected;
       sendBtn.disabled = !connected;
       micBtn.disabled = !connected;
+      newGroup.disabled = !connected;
+      newGroupBtn.disabled = !connected;
+      multiDmBtn.disabled = !connected;
       msgInput.placeholder = connected ? "Type a message..." : "Connect to start chatting...";
       if (connected) {
         document.getElementById("connAdv").classList.remove("open");
@@ -816,11 +873,13 @@ HTML_PAGE = """<!DOCTYPE html>
 
     async function toggleConnect() {
       if (sessionId) {
-        await fetch("/api/disconnect", {
-          method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({session_id: sessionId})
-        });
+        try {
+          await fetch("/api/disconnect", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({session_id: sessionId})
+          });
+        } catch (_) {}
         cleanupSession();
         return;
       }
@@ -834,59 +893,92 @@ HTML_PAGE = """<!DOCTYPE html>
         return;
       }
 
-      const res = await fetch("/api/connect", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({host, port, username})
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        pushSystem(data.error || "Connection failed", true);
-        return;
-      }
+      try {
+        const res = await fetch("/api/connect", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({host, port, username})
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          pushSystem(data.error || "Connection failed", true);
+          return;
+        }
 
-      sessionId = data.session_id;
-      setConnectedUi(true, `${username} · Connected (${data.local} -> ${data.remote})`);
-      pollTimer = setInterval(pollEvents, 200);
+        sessionId = data.session_id;
+        pollFailures = 0;
+        setConnectedUi(true, `${username} · Connected (${data.local} -> ${data.remote})`);
+        schedulePoll(100);
+      } catch (err) {
+        pushSystem("Could not reach Web UI server: " + err.message, true);
+      }
+    }
+
+    function schedulePoll(delayMs = 200) {
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+      if (!sessionId) return;
+      pollTimer = setTimeout(pollEvents, delayMs);
     }
 
     function cleanupSession() {
       sessionId = null;
       myUsername = null;
       selectedUsers.clear();
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      pollFailures = 0;
+      if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       setConnectedUi(false, "");
     }
 
     async function pollEvents() {
       if (!sessionId) return;
+      const currentSid = sessionId;
       try {
-        const res = await fetch(`/api/poll?session_id=${encodeURIComponent(sessionId)}`);
-        if (!res.ok) { cleanupSession(); return; }
+        const res = await fetch(`/api/poll?session_id=${encodeURIComponent(currentSid)}`);
+        if (currentSid !== sessionId) return;
+        if (!res.ok) {
+          if (res.status === 404) {
+            pushSystem("Session ended on server.", true);
+            cleanupSession();
+            return;
+          }
+          throw new Error("HTTP " + res.status);
+        }
+        pollFailures = 0;
         const data = await res.json();
         for (const ev of data.events) {
           if (ev.kind === "disconnected") {
             pushSystem(ev.payload);
             cleanupSession();
+            return;
           } else if (ev.kind === "error") {
             pushSystem("Protocol error: " + ev.payload, true);
           } else if (ev.kind === "message") {
             handleMsg(ev.payload);
           }
         }
+        schedulePoll(200);
       } catch (e) {
-        cleanupSession();
+        if (currentSid !== sessionId) return;
+        pollFailures += 1;
+        if (pollFailures >= 5) {
+          pushSystem("Lost connection to Web UI server.", true);
+          cleanupSession();
+        } else {
+          schedulePoll(500);
+        }
       }
     }
 
     function handleMsg(msg) {
       if (msg.type === "welcome") {
         myUsername = msg.username;
+        lastUsername = msg.username;
         groupsData = msg.groups || {};
         usersData = msg.users || [];
         pushSystem(msg.message);
         renderSidebar();
         renderHeader();
+        renderMessages();
       } else if (msg.type === "state") {
         groupsData = msg.groups || {};
         usersData = msg.users || [];
@@ -1022,6 +1114,7 @@ HTML_PAGE = """<!DOCTYPE html>
     });
     syncViewportHeight();
 
+    renderSidebar();
     renderHeader();
     renderMessages();
   </script>
