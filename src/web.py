@@ -127,6 +127,14 @@ HTML_PAGE = """<!DOCTYPE html>
     .call-actions .reject { background: #ef4444; }
     .call-actions .mute { background: #374151; }
     .call-actions .mute.muted { background: #f59e0b; color: #111b21; }
+    .call-actions .cam { background: #374151; }
+    .call-actions .cam.off { background: #f59e0b; color: #111b21; }
+    .call-card.video { width: min(96vw, 720px); padding: 16px; }
+    .call-videos { display: none; position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 62vh; background: #000; border-radius: 12px; overflow: hidden; margin-bottom: 14px; }
+    .call-card.video .call-videos { display: block; }
+    .call-videos #remoteVideo { width: 100%; height: 100%; object-fit: cover; background: #000; }
+    .call-videos #localVideo { position: absolute; right: 10px; bottom: 10px; width: 28%; max-width: 160px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 10px; border: 2px solid rgba(255,255,255,0.7); background: #1f2c34; transform: scaleX(-1); }
+    .call-card.video .call-status { margin-bottom: 12px; }
     .rec-bar { display: none; flex: 1; min-width: 0; align-items: center; gap: 8px; background: #fee2e2; color: #991b1b; padding: 6px 10px 6px 12px; border-radius: 22px; font-size: 13px; font-weight: 600; min-height: 42px; }
     .rec-bar.active { display: flex; }
     .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #dc2626; animation: pulse 1s infinite; flex-shrink: 0; }
@@ -266,14 +274,19 @@ HTML_PAGE = """<!DOCTYPE html>
 
   <audio id="remoteAudio" autoplay playsinline></audio>
 
-  <!-- Voice call modal -->
+  <!-- Voice / video call modal -->
   <div id="callModal" class="call-modal" style="display:none">
-    <div class="call-card">
+    <div class="call-card" id="callCard">
+      <div class="call-videos">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <video id="localVideo" autoplay playsinline muted></video>
+      </div>
       <div id="callName" class="call-name">Unknown</div>
       <div id="callStatus" class="call-status">Incoming voice call...</div>
       <div class="call-actions">
         <button class="accept" id="acceptBtn" onclick="acceptCall()">Accept</button>
         <button class="mute" id="muteBtn" style="display:none" onclick="toggleMute()">Mute</button>
+        <button class="cam" id="camBtn" style="display:none" onclick="toggleCamera()">Camera Off</button>
         <button class="reject" id="rejectBtn" onclick="rejectCall()">Decline</button>
       </div>
     </div>
@@ -412,6 +425,10 @@ HTML_PAGE = """<!DOCTYPE html>
     let callTimerInterval = null;
     let callSeconds = 0;
     let isMuted = false;
+    let isCameraOff = false;
+    let callIsVideo = false;   // true for a video call (camera + mic)
+    // 480p keeps video smooth on mobile data and through the TURN relay.
+    const VIDEO_CONSTRAINTS = { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 }, facingMode: "user" };
     let ICE_SERVERS = [
       { urls: "stun:stun.l.google.com:19302" },
       { urls: "stun:stun1.l.google.com:19302" }
@@ -443,9 +460,12 @@ HTML_PAGE = """<!DOCTYPE html>
         }
       };
       pc.ontrack = e => {
-        const remoteAudio = document.getElementById("remoteAudio");
-        remoteAudio.srcObject = e.streams[0];
-        remoteAudio.play().catch(() => {});
+        const stream = e.streams[0] || new MediaStream([e.track]);
+        // Video calls play audio+video through the <video> element; voice calls
+        // use the hidden <audio> element. Never both, to avoid double audio.
+        const el = document.getElementById(callIsVideo ? "remoteVideo" : "remoteAudio");
+        if (el.srcObject !== stream) el.srcObject = stream;
+        el.play().catch(() => {});
       };
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "connected") {
@@ -477,24 +497,60 @@ HTML_PAGE = """<!DOCTYPE html>
       }, 1000);
     }
 
-    async function startCall(targetUser) {
+    // Get mic (+ camera for video). If the camera is unavailable/denied on a
+    // video call, fall back to audio-only so the call can still go ahead.
+    async function getCallMedia(wantVideo) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("media devices unavailable (HTTPS required)");
+      }
+      if (wantVideo) {
+        try {
+          return await navigator.mediaDevices.getUserMedia({ audio: true, video: VIDEO_CONSTRAINTS });
+        } catch (err) {
+          pushSystem("Camera unavailable (" + err.message + "); continuing with audio only.", true);
+        }
+      }
+      return await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+
+    function attachLocalPreview() {
+      const lv = document.getElementById("localVideo");
+      if (callIsVideo && localCallStream && localCallStream.getVideoTracks().length) {
+        lv.srcObject = localCallStream;
+        lv.style.display = "";
+        lv.play().catch(() => {});
+      } else {
+        lv.srcObject = null;
+        lv.style.display = "none";
+      }
+    }
+
+    async function startCall(targetUser, withVideo = false) {
       if (!sessionId) return;
+      if (peerConnection) { pushSystem("You are already in a call.", true); return; }
       await loadIceServers();   // always fetch fresh TURN credentials before calling
+      callIsVideo = !!withVideo;
       try {
-        localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        localCallStream = await getCallMedia(callIsVideo);
       } catch (err) {
         pushSystem("Microphone access denied: " + err.message, true);
+        callIsVideo = false;
         return;
       }
       activeCallTarget = targetUser;
       isMuted = false;
+      isCameraOff = false;
       pendingIceCandidates = [];
       peerConnection = createPeerConnection(targetUser);
       localCallStream.getTracks().forEach(t => peerConnection.addTrack(t, localCallStream));
+      // Always ask to receive video on a video call, even if our camera failed.
+      if (callIsVideo && !localCallStream.getVideoTracks().length) {
+        peerConnection.addTransceiver("video", { direction: "recvonly" });
+      }
       const offer = await peerConnection.createOffer();
       await peerConnection.setLocalDescription(offer);
-      sendFrame({ type: "call_request", target: targetUser, signal: offer });
-      showCallModal(targetUser, "Calling...", "outgoing");
+      sendFrame({ type: "call_request", target: targetUser, call_type: callIsVideo ? "video" : "voice", signal: offer });
+      showCallModal(targetUser, callIsVideo ? "Video calling..." : "Calling...", "outgoing");
     }
 
     async function acceptCall() {
@@ -505,8 +561,9 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       await loadIceServers();   // fetch fresh TURN creds before answering
       const { from, signal } = pendingCallFrom;
+      callIsVideo = pendingCallFrom.callType === "video";
       try {
-        localCallStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        localCallStream = await getCallMedia(callIsVideo);
       } catch (err) {
         pushSystem("Microphone access denied: " + err.message, true);
         rejectCall();
@@ -514,6 +571,7 @@ HTML_PAGE = """<!DOCTYPE html>
       }
       activeCallTarget = from;
       isMuted = false;
+      isCameraOff = false;
       peerConnection = createPeerConnection(from);
       localCallStream.getTracks().forEach(t => peerConnection.addTrack(t, localCallStream));
       await peerConnection.setRemoteDescription(new RTCSessionDescription(signal));
@@ -522,7 +580,19 @@ HTML_PAGE = """<!DOCTYPE html>
       await peerConnection.setLocalDescription(answer);
       sendFrame({ type: "call_answer", target: from, signal: answer });
       pendingCallFrom = null;
-      showCallModal(from, "Connecting audio...", "active");
+      showCallModal(from, callIsVideo ? "Connecting video..." : "Connecting audio...", "active");
+    }
+
+    function toggleCamera() {
+      if (!localCallStream) return;
+      const tracks = localCallStream.getVideoTracks();
+      if (!tracks.length) return;
+      isCameraOff = !isCameraOff;
+      tracks.forEach(t => { t.enabled = !isCameraOff; });   // peer sees black frames
+      const btn = document.getElementById("camBtn");
+      btn.textContent = isCameraOff ? "Camera On" : "Camera Off";
+      btn.classList.toggle("off", isCameraOff);
+      document.getElementById("localVideo").style.visibility = isCameraOff ? "hidden" : "visible";
     }
 
     function toggleMute() {
@@ -540,7 +610,12 @@ HTML_PAGE = """<!DOCTYPE html>
         pendingCallFrom = null;
       }
       pendingIceCandidates = [];
+      if (!peerConnection) callIsVideo = false;
       hideCallModal();
+    }
+
+    function currentCallPeer() {
+      return activeCallTarget || (pendingCallFrom && pendingCallFrom.from) || null;
     }
 
     function cleanupCallMedia() {
@@ -550,11 +625,15 @@ HTML_PAGE = """<!DOCTYPE html>
         localCallStream.getTracks().forEach(t => t.stop());
         localCallStream = null;
       }
-      const remoteAudio = document.getElementById("remoteAudio");
-      if (remoteAudio) remoteAudio.srcObject = null;
+      ["remoteAudio", "remoteVideo", "localVideo"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.srcObject = null;
+      });
       pendingIceCandidates = [];
       activeCallTarget = null;
       isMuted = false;
+      isCameraOff = false;
+      callIsVideo = false;
     }
 
     function endCall() {
@@ -570,10 +649,20 @@ HTML_PAGE = """<!DOCTYPE html>
       const muteBtn = document.getElementById("muteBtn");
       const rejectBtn = document.getElementById("rejectBtn");
 
+      const camBtn = document.getElementById("camBtn");
+      const hasCam = !!(localCallStream && localCallStream.getVideoTracks().length);
+
+      // Video layout only once we have media (outgoing/active), not while ringing.
+      document.getElementById("callCard").classList.toggle("video", callIsVideo && mode !== "incoming");
+      attachLocalPreview();
+
       acceptBtn.style.display = mode === "incoming" ? "" : "none";
       muteBtn.style.display = mode === "active" ? "" : "none";
-      muteBtn.textContent = "Mute";
-      muteBtn.classList.remove("muted");
+      muteBtn.textContent = isMuted ? "Unmute" : "Mute";
+      muteBtn.classList.toggle("muted", isMuted);
+      camBtn.style.display = (callIsVideo && hasCam && mode !== "incoming") ? "" : "none";
+      camBtn.textContent = isCameraOff ? "Camera On" : "Camera Off";
+      camBtn.classList.toggle("off", isCameraOff);
 
       if (mode === "incoming") {
         rejectBtn.textContent = "Decline";
@@ -675,8 +764,16 @@ HTML_PAGE = """<!DOCTYPE html>
           callBtn.style.background = "#00a884";
           callBtn.style.color = "#fff";
           callBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg> Call`;
-          callBtn.onclick = () => startCall(targets[0]);
+          callBtn.onclick = () => startCall(targets[0], false);
           actions.appendChild(callBtn);
+
+          const videoBtn = document.createElement("button");
+          videoBtn.className = "btn small";
+          videoBtn.style.background = "#00a884";
+          videoBtn.style.color = "#fff";
+          videoBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg> Video`;
+          videoBtn.onclick = () => startCall(targets[0], true);
+          actions.appendChild(videoBtn);
         }
       }
     }
@@ -1011,14 +1108,26 @@ HTML_PAGE = """<!DOCTYPE html>
           ts: msg.ts
         });
       } else if (msg.type === "call_request") {
-        pendingCallFrom = { from: msg.caller, signal: msg.signal };
-        showCallModal(msg.caller, "Incoming voice call...", "incoming");
+        if (peerConnection || pendingCallFrom) {
+          // Already busy: decline the second caller instead of clobbering state.
+          sendFrame({ type: "call_reject", target: msg.caller });
+          return;
+        }
+        const isVideo = msg.call_type === "video";
+        pendingCallFrom = { from: msg.caller, signal: msg.signal, callType: isVideo ? "video" : "voice" };
+        callIsVideo = isVideo;
+        showCallModal(msg.caller, isVideo ? "Incoming video call..." : "Incoming voice call...", "incoming");
       } else if (msg.type === "call_answer") {
         if (peerConnection && msg.signal) {
           peerConnection.setRemoteDescription(new RTCSessionDescription(msg.signal))
             .then(() => flushIceCandidates());
-          showCallModal(activeCallTarget || msg.from, "Connecting audio...", "active");
+          showCallModal(activeCallTarget || msg.from, callIsVideo ? "Connecting video..." : "Connecting audio...", "active");
         }
+      } else if (["call_signal", "call_reject", "call_end", "call_answer"].includes(msg.type)
+                 && msg.from && msg.from !== currentCallPeer()) {
+        // Signal from someone who is not our current peer (e.g. a caller we
+        // auto-declined as busy): ignore so it can't disturb the active call.
+        return;
       } else if (msg.type === "call_signal") {
         if (msg.signal && msg.signal.candidate) {
           if (peerConnection && peerConnection.remoteDescription) {
@@ -1033,6 +1142,7 @@ HTML_PAGE = """<!DOCTYPE html>
         hideCallModal();
       } else if (msg.type === "call_end") {
         pushSystem("Call with " + (msg.from || "user") + " ended.");
+        pendingCallFrom = null;   // caller may hang up while we're still ringing
         cleanupCallMedia();
         hideCallModal();
       } else if (msg.type === "system") {

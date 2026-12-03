@@ -1,0 +1,110 @@
+name: CI/CD pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: 1. Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python syntax and unused names (pyflakes)
+        run: |
+          pip install --quiet pyflakes
+          pyflakes src tests experiments deploy/smoke_test.py
+          python -m py_compile src/*.py tests/*.py experiments/tcp_udp_comparison/*.py deploy/smoke_test.py
+      - name: Shell script syntax
+        run: bash -n deploy/update.sh
+
+  test:
+    name: 2. Test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: lint
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run tests (framing, multi-client server, DM, reconnect)
+        run: python -m unittest discover -s tests -v
+
+  deploy:
+    name: 3. Deploy to AWS VM
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check deploy settings
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          for v in VM_HOST VM_USER VM_SSH_KEY VM_KNOWN_HOSTS; do
+            if [ -z "${!v}" ]; then
+              echo "Missing required Actions secret: $v"
+              exit 1
+            fi
+          done
+
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Deploy exact commit to AWS VM (with automatic rollback)
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${VM_USER}@${VM_HOST}" \
+            "DEPLOY_SHA='${DEPLOY_SHA}' bash -s" < deploy/update.sh
+
+      - name: Remove the key from the runner
+        if: always()
+        run: rm -f ~/.ssh/deploy_key ~/.ssh/known_hosts
+
+  smoke-test:
+    name: 4. Smoke test live site
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check live HTTPS Web UI and TCP port 5000
+        env:
+          CHAT_PUBLIC_HOST: ${{ vars.CHAT_PUBLIC_HOST }}
+        run: |
+          HOST="${CHAT_PUBLIC_HOST:-16.171.1.43.nip.io}"
+          python deploy/smoke_test.py --host "$HOST" --port 5000

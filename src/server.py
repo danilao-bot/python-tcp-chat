@@ -417,14 +417,16 @@ class ChatServer:
         if not target_sess:
             session.send({"type": "error", "code": "USER_OFFLINE", "message": f"'{target}' is not online."})
             return
+        call_type = "video" if msg.get("call_type") == "video" else "voice"
         target_sess.send({
             "type": "call_request",
             "caller": session.username,
+            "call_type": call_type,
             "udp_port": udp_port,
             "signal": msg.get("signal"),
             "ts": datetime.now().strftime("%H:%M:%S"),
         })
-        self.logger.info("Call request: '%s' -> '%s' (UDP port %s)", session.username, target, udp_port)
+        self.logger.info("Call request (%s): '%s' -> '%s' (UDP port %s)", call_type, session.username, target, udp_port)
 
     def _handle_call_signal(self, session: ClientSession, msg: dict[str, Any]) -> None:
         """Forward call answer, reject, or end signals between two users."""

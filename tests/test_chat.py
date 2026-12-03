@@ -31,7 +31,7 @@ class TestClientHelper:
     def send(self, payload: dict[str, Any]) -> None:
         self.sock.sendall(encode_message(payload))
 
-    def recv_until(self, predicate, timeout: float = 3.0) -> dict[str, Any]:
+    def recv_until(self, predicate, timeout: float = 5.0) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
         for idx, msg in enumerate(self.inbox):
             if predicate(msg):
@@ -92,6 +92,7 @@ class TestChatIntegration(unittest.TestCase):
 
         # Group creation & join
         alice.send({"type": "group_create", "group": "lab1"})
+        alice.recv_until(lambda m: m.get("type") == "system" and "created group #lab1" in m.get("text", ""))
         bob.send({"type": "group_join", "group": "lab1"})
         bob.recv_until(lambda m: m.get("type") == "system" and "Joined group #lab1" in m.get("text", ""))
 

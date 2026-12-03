@@ -132,7 +132,7 @@ class UdpVoiceServer:
     def _handle_audio(self, data: bytes, addr: tuple[str, int]) -> None:
         # Format: b'CALL:<call_id>:' + 4-byte-seq + audio_bytes
         try:
-            prefix, rest = data.split(b":", 2)[1], data.split(b":", 2)[2]
+            _, prefix, _ = data.split(b":", 2)
             call_id = prefix.decode("utf-8")
         except (ValueError, UnicodeDecodeError):
             return
